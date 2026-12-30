@@ -1,0 +1,68 @@
+"""Exercise the real pytest bootstrap without touching checkout storage."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+
+REPO = Path(__file__).resolve().parents[3]
+STORAGE_KEYS = ("DATABASE_URL", "MEDIA_ROOT", "ROADSENSE_SESSION_STORAGE")
+
+
+def _probe(checkout, source, **overrides):
+    # A separate interpreter tests collection, before fixtures or the app can
+    # cache settings. Use a fake checkout even for deliberately unsafe inputs.
+    shutil.copyfile(REPO / "conftest.py", checkout / "conftest.py")
+    (checkout / "test_probe.py").write_text(source, encoding="utf-8")
+    env = os.environ.copy()
+    for key in (*STORAGE_KEYS, "PYTEST_ADDOPTS"):
+        env.pop(key, None)
+    env.update(PYTHONPATH=str(REPO), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", **overrides)
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "--confcutdir=.", "-q", "test_probe.py"],
+        cwd=checkout, env=env, capture_output=True, text=True, timeout=30,
+    )
+
+
+@pytest.mark.parametrize("key,value", [
+    ("DATABASE_URL", "sqlite+aiosqlite:///outputs/roadsense.db"),
+    ("DATABASE_URL", "sqlite:///file:alias/roadsense.db?uri=true"),
+    ("MEDIA_ROOT", "outputs"),
+    ("ROADSENSE_SESSION_STORAGE", "alias/sessions"),
+    ("TMPDIR", "outputs"),
+])
+def test_guard_aborts_before_collection(tmp_path, key, value):
+    (tmp_path / "outputs").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "outputs", target_is_directory=True)
+    result = _probe(tmp_path, "raise AssertionError('collected unsafe test')", **{key: value})
+    assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
+    assert f"{key} points into repository outputs" in result.stderr
+
+
+def test_storage_is_temporary_before_application_import(tmp_path):
+    result = _probe(tmp_path, """
+import os
+from pathlib import Path
+from services.api.app.core.config import settings
+from services.api.app.db.session import engine
+
+database = Path(engine.url.database)
+media = Path(settings.MEDIA_ROOT)
+sessions = Path(settings.ROADSENSE_SESSION_STORAGE)
+assert all(p.is_absolute() for p in (database, media, sessions))
+assert database.parent == media.parent == sessions.parent
+assert database.parent.name.startswith("roadsense-pytest-")
+assert len({database, media, sessions}) == 3
+assert str(engine.url) == settings.DATABASE_URL == os.environ["DATABASE_URL"]
+assert str(media) == os.environ["MEDIA_ROOT"]
+assert str(sessions) == os.environ["ROADSENSE_SESSION_STORAGE"]
+
+def test_record_root():
+    Path("used_root").write_text(str(database.parent))
+""", MEDIA_ROOT=str(tmp_path / "outside-media"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not Path((tmp_path / "used_root").read_text()).exists()

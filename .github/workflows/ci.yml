@@ -51,7 +51,14 @@ jobs:
             lap==0.5.13
           python -m pip check
       - name: Run full Python suite and show asset skip reasons
-        run: python -m pytest -q -rs -o asyncio_mode=auto tests/ services/api/tests/
+        run: |
+          python -m pytest -q -rs -o asyncio_mode=auto --junitxml=pytest.xml tests/ services/api/tests/
+          # Fail if more tests are skipped than the four known asset-dependent ones.
+          python - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          skipped = sum(int(s.get("skipped", 0)) for s in ET.parse("pytest.xml").iter("testsuite"))
+          sys.exit(f"{skipped} tests skipped; expected at most 4" if skipped > 4 else 0)
+          PY
 
   frontend:
     name: Frontend typecheck

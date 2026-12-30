@@ -12,6 +12,7 @@ import {
   StabilityAssessment,
   CameraOperationalGate,
   CameraStabilityAuditEvent,
+  BaySummaryItem,
   ParkingOccupancyJob,
   ParkingOccupancyJobCancelResponse,
   ParkingValidationEvidenceReport,
@@ -341,6 +342,29 @@ export async function listCameraStabilityAuditEvents(cameraId: string): Promise<
 // Gate-Controlled Parking Occupancy (Phase 2B)
 // ============================================================================
 
+/**
+ * The API stores each bay's live tracker state in `bay_summary` (current_state, confidence, ...),
+ * while the UI reads final_state / final_confidence / transitions_count. Normalise once here so every
+ * view gets the same shape, whichever field names the job record carries.
+ */
+function normalizeOccupancyJob(job: ParkingOccupancyJob): ParkingOccupancyJob {
+  if (!job?.bay_summary) return job;
+  const bays: Record<string, BaySummaryItem> = {};
+  for (const [key, raw] of Object.entries(job.bay_summary as unknown as Record<string, Record<string, unknown>>)) {
+    const item = raw ?? {};
+    bays[key] = {
+      ...(item as object),
+      operator_label: String(item.operator_label ?? key),
+      space_type: (item.space_type ?? 'STANDARD') as BaySummaryItem['space_type'],
+      final_state: (item.final_state ?? item.current_state ?? 'UNKNOWN') as BaySummaryItem['final_state'],
+      final_confidence: Number(item.final_confidence ?? item.confidence ?? 0),
+      transitions_count: typeof item.transitions_count === 'number' ? item.transitions_count : null,
+      last_vehicle_track_id: (item.last_vehicle_track_id as number | null | undefined) ?? null,
+    };
+  }
+  return { ...job, bay_summary: bays };
+}
+
 export async function submitOccupancyJob(
   cameraId: string,
   videoFile: File
@@ -365,20 +389,21 @@ export async function listOccupancyJobs(cameraId: string): Promise<ParkingOccupa
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || 'Failed to list occupancy jobs');
   }
-  return res.json();
+  const jobs: ParkingOccupancyJob[] = await res.json();
+  return jobs.map(normalizeOccupancyJob);
 }
 
 export async function getOccupancyJob(jobId: string): Promise<ParkingOccupancyJob> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/occupancy/jobs/${jobId}`);
+  const res = await fetch(`${API_BASE_URL}/api/v1/parking/jobs/${jobId}`);
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || 'Failed to fetch occupancy job details');
   }
-  return res.json();
+  return normalizeOccupancyJob(await res.json());
 }
 
 export async function cancelOccupancyJob(jobId: string): Promise<ParkingOccupancyJobCancelResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/occupancy/jobs/${jobId}/cancel`, {
+  const res = await fetch(`${API_BASE_URL}/api/v1/parking/jobs/${jobId}/cancel`, {
     method: 'POST',
   });
   if (!res.ok) {
@@ -389,15 +414,15 @@ export async function cancelOccupancyJob(jobId: string): Promise<ParkingOccupanc
 }
 
 export function getOccupancyVideoUrl(jobId: string): string {
-  return `${API_BASE_URL}/api/v1/occupancy/jobs/${jobId}/video`;
+  return `${API_BASE_URL}/api/v1/parking/jobs/${jobId}/video`;
 }
 
 export function getOccupancyManifestUrl(jobId: string): string {
-  return `${API_BASE_URL}/api/v1/occupancy/jobs/${jobId}/manifest`;
+  return `${API_BASE_URL}/api/v1/parking/jobs/${jobId}/manifest`;
 }
 
 export function getOccupancyTimelineUrl(jobId: string): string {
-  return `${API_BASE_URL}/api/v1/occupancy/jobs/${jobId}/timeline`;
+  return `${API_BASE_URL}/api/v1/parking/jobs/${jobId}/timeline`;
 }
 
 export function getOccupancySummaryUrl(jobId: string): string {

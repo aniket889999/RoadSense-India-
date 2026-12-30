@@ -1651,7 +1651,7 @@ container exists.
 
 # Part H. Execution tracker
 
-Created 30 December 2026. **Every agent task is NOT STARTED.** H0 and H1 are committed locally. Branch names are planned; none has been created.
+Created 30 December 2026. **Agent tasks are NOT STARTED unless marked otherwise.** H0 and H1 are committed locally. Branch names are planned; none has been created.
 
 Status values: NOT STARTED, IN PROGRESS, IN REVIEW, COMMITTED LOCAL (committed, not pushed or merged),
 MERGED, BLOCKED, DROPPED. A task is COMMITTED LOCAL or MERGED only with
@@ -1677,7 +1677,7 @@ a commit SHA and evidence. Task details are in 01_WORK_SPLIT.md (Part D).
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | C2 | Codex | P0 | H0, H1 | NOT STARTED | `codex/c2-test-isolation` | — | Not verified | — | Waiting for owner go-ahead |
 | A1 | Claude Code | P0 | H0 and H1 to start; C2 to merge | NOT STARTED | `claude/a1-green-ci` | — | Not verified | — | Waiting for owner go-ahead |
-| A8a | Claude Code | P0 (research) | H0, H1 | NOT STARTED | `claude/a8a-evaluation-protocol` | — | Not verified | — | Waiting for owner go-ahead |
+| A8a | Claude Code | P0 (research) | H0, H1 | COMMITTED LOCAL | `claude/a8a-evaluation-protocol` | `b903823` | 217 ANPR tests passed locally; full CI not run | `docs/anpr/evaluation_protocol.md`, `collection_kit.md` | Codex review; owner to confirm D6; K2 not yet agreed |
 | C0 | Codex | P0 | C2 | NOT STARTED | `codex/c0-model-loader-deadlock` | — | Not verified | — | Waiting for dependencies |
 | A2 | Claude Code | P0 (parking) | C2; writes contract K1 first | NOT STARTED | `claude/a2-parking-provenance` | — | Not verified | — | Waiting for dependencies |
 | C1 | Codex | P0 | H1, C2; contract K1 and A2 merged for the F17 part | NOT STARTED | `codex/c1-parking-contract` | — | Not verified | — | Waiting for dependencies |
@@ -1703,7 +1703,7 @@ a commit SHA and evidence. Task details are in 01_WORK_SPLIT.md (Part D).
 | ID | Contract | Drafted by | Agreed by | Status |
 | --- | --- | --- | --- | --- |
 | K1 | Parking evidence identity | Claude Code | Codex | NOT STARTED |
-| K2 | ANPR acceptance response | Claude Code | Codex | NOT STARTED |
+| K2 | ANPR acceptance response | Claude Code | Codex | IN PROGRESS (draft in `docs/anpr/`) |
 
 ## Temporary ownership
 

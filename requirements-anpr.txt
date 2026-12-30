@@ -16,6 +16,8 @@ ultralytics==8.4.124
 numpy==2.5.2
 opencv-python==5.0.0.93
 opencv-python-headless==5.0.0.93
+# Ultralytics hooks PIL.Image.open and imports this when an image cannot be identified.
+pi-heif==1.4.0
 
 # OCR engines (RapidOCR selected; EasyOCR kept for the adapted comparison)
 rapidocr-onnxruntime==1.4.4

@@ -10,11 +10,11 @@ Use this to start collecting (owner tasks H3, H4, H5). Rules for scoring are in
 3. Create the sheet and a stock of random IDs:
 
 ```bash
-python scripts/car_eval.py template --output data/raw/car_eval_v1/manifest.csv
+.venv/bin/python scripts/car_eval.py template --output data/raw/car_eval_v1/manifest.csv
 ```
 
 ```bash
-python scripts/car_eval.py new-ids --vehicles 50 --sessions 10
+.venv/bin/python scripts/car_eval.py new-ids --vehicles 50 --sessions 10
 ```
 
 A **vehicle ID** (`V` + 6 characters) stands for one vehicle for the whole project. A **session
@@ -94,9 +94,9 @@ Box corners can be drawn in any annotation tool that exports pixel coordinates.
 ## 6. Check your work
 
 ```bash
-python scripts/car_eval.py hash --manifest data/raw/car_eval_v1/manifest.csv --images data/raw/car_eval_v1/images --output data/raw/car_eval_v1/manifest_hashed.csv
+.venv/bin/python scripts/car_eval.py hash --manifest data/raw/car_eval_v1/manifest.csv --images data/raw/car_eval_v1/images --output data/raw/car_eval_v1/manifest_hashed.csv
 ```
 
 ```bash
-python scripts/car_eval.py validate --manifest data/raw/car_eval_v1/manifest_hashed.csv --images data/raw/car_eval_v1/images
+.venv/bin/python scripts/car_eval.py validate --manifest data/raw/car_eval_v1/manifest_hashed.csv --images data/raw/car_eval_v1/images
 ```

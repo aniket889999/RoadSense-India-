@@ -44,7 +44,13 @@ def test_guard_aborts_before_collection(tmp_path, key, value):
 
 
 def test_storage_is_temporary_before_application_import(tmp_path):
+    # An unpatched SQLite engine would resolve the default URL against cwd.
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    sentinel = outputs / "roadsense.db"
+    sentinel.write_bytes(b"must not be opened")
     result = _probe(tmp_path, """
+import asyncio
 import os
 from pathlib import Path
 from services.api.app.core.config import settings
@@ -61,10 +67,19 @@ assert str(engine.url) == settings.DATABASE_URL == os.environ["DATABASE_URL"]
 assert str(media) == os.environ["MEDIA_ROOT"]
 assert str(sessions) == os.environ["ROADSENSE_SESSION_STORAGE"]
 
-def test_record_root():
+async def write_probe():
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE isolation_probe (id INTEGER)")
+    await engine.dispose()
+
+def test_write_and_record_root():
+    asyncio.run(write_probe())
+    assert database.is_file()
     Path("used_root").write_text(str(database.parent))
 """, MEDIA_ROOT=str(tmp_path / "outside-media"))
     assert result.returncode == 0, result.stdout + result.stderr
+    assert sentinel.read_bytes() == b"must not be opened"
+    assert list(outputs.iterdir()) == [sentinel]
     assert not Path((tmp_path / "used_root").read_text()).exists()
 
 

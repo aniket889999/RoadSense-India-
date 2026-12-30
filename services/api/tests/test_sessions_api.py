@@ -1,6 +1,8 @@
 """Integration tests for Drive Sessions and Review APIs."""
 
 import io
+from pathlib import Path
+
 import pytest
 from services.api.app.models.entities import DriveSession, RoadEvent
 
@@ -18,7 +20,7 @@ async def test_upload_rejects_invalid_file(client):
 
 
 @pytest.mark.asyncio
-async def test_upload_valid_container_header(client):
+async def test_upload_valid_container_header(client, api_storage):
     # Valid MP4 ftyp container header
     mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 100
     file_obj = io.BytesIO(mp4_bytes)
@@ -32,6 +34,8 @@ async def test_upload_valid_container_header(client):
     assert "id" in data
     assert data["source_filename"] == "dashcam_sample.mp4"
     assert data["processing_state"] == "queued"
+    upload = Path(api_storage["ROADSENSE_SESSION_STORAGE"]) / data["id"] / "raw_video.mp4"
+    assert upload.read_bytes() == mp4_bytes
 
 
 @pytest.mark.asyncio

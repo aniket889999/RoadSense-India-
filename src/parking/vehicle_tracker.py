@@ -70,7 +70,8 @@ class ParkingByteTracker:
     Session-local ByteTrack wrapper for multi-vehicle tracking across parking video frames.
     - Strictly session-local: fresh instance created per job, tracks never leak across sessions.
     - Preserves raw vehicle detections while mapping stable integer track IDs.
-    - Uses runtime validated video FPS for BYTETracker dynamics.
+    - Records the video FPS. The published BYTETracker has no FPS input, so track_buffer
+      counts processed frames, not seconds.
     - Enforces consecutive min_hits tracking and bounded track memory.
     """
 
@@ -185,27 +186,20 @@ class ParkingByteTracker:
             proximity_thresh=0.5,
             appearance_thresh=0.25,
             with_reid=False,
-            fps=self.fps,
-            frame_rate=self.fps,
         )
-        try:
-            self._tracker = BYTETracker(self._args, frame_rate=self.fps)
-        except TypeError as e:
-            raise RuntimeError(
-                f"Incompatible BYTETracker constructor: 'frame_rate' parameter is required but rejected ({e}). "
-                "Pinned Ultralytics version with runtime FPS support is required."
-            ) from e
+        self._tracker = self._new_tracker()
         self._last_frame_idx: int = -1
+
+    def _new_tracker(self) -> BYTETracker:
+        """Build a tracker with the published Ultralytics signature; fail closed otherwise."""
+        try:
+            return BYTETracker(self._args)
+        except TypeError as e:
+            raise RuntimeError(f"Incompatible BYTETracker constructor: {e}") from e
 
     def reset(self) -> None:
         """Reset tracker state completely between jobs."""
-        try:
-            self._tracker = BYTETracker(self._args, frame_rate=self.fps)
-        except TypeError as e:
-            raise RuntimeError(
-                f"Incompatible BYTETracker constructor: 'frame_rate' parameter is required but rejected ({e}). "
-                "Pinned Ultralytics version with runtime FPS support is required."
-            ) from e
+        self._tracker = self._new_tracker()
         self._last_frame_idx = -1
         self._track_consecutive_hits.clear()
         self._track_last_seen_frame.clear()

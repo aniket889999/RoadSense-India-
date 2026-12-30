@@ -30,6 +30,8 @@ from src.parking.occupancy_engine import (
 )
 from src.parking.vehicle_detector import LocalVehicleDetector
 
+VEHICLE_WEIGHTS = str(Path(__file__).resolve().parents[1] / "models" / "yolov8n.pt")
+
 
 @pytest.fixture
 def base_config() -> ParkingOccupancyConfig:
@@ -270,6 +272,7 @@ def test_parking_occupancy_engine_multi_bay_evaluation(base_config):
     assert res.occupied_count == 0
 
 
+@pytest.mark.requires_local_assets(VEHICLE_WEIGHTS)
 def test_vehicle_detector_checkpoint_validation():
     """Verify LocalVehicleDetector validates checkpoint integrity and class mapping."""
     cfg = DetectorConfig(
@@ -292,6 +295,7 @@ def test_vehicle_detector_checkpoint_validation():
     assert len(dets) == 0
 
 
+@pytest.mark.requires_local_assets(VEHICLE_WEIGHTS)
 def test_vehicle_detector_rejects_tampered_sha():
     """Verify detector raises ValueError if checkpoint SHA does not match expected hash."""
     cfg = DetectorConfig(
@@ -646,12 +650,27 @@ def test_bytetrack_yaml_validation_and_symlink_rejection(tmp_path):
 
 
 def test_bytetrack_fps_and_frame_rate_argument():
-    """Verify runtime validated video FPS is correctly stored and passed to BYTETracker."""
+    """Verify runtime validated video FPS is correctly stored."""
     from src.parking.vehicle_tracker import ParkingByteTracker
 
     tracker = ParkingByteTracker(fps=45)
     assert tracker.fps == 45
     assert tracker.min_hits == 2
+
+
+def test_tracker_uses_the_published_bytetrack_constructor(monkeypatch):
+    """A locally patched library must not be needed: upstream BYTETracker takes only ``args``."""
+    from src.parking.vehicle_tracker import ParkingByteTracker
+
+    built = []
+
+    class Published:
+        def __init__(self, args):
+            built.append(args)
+
+    monkeypatch.setattr("src.parking.vehicle_tracker.BYTETracker", Published)
+    ParkingByteTracker(fps=45).reset()
+    assert len(built) == 2
 
 
 def test_bytetrack_consecutive_min_hits_semantics():

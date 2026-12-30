@@ -1,0 +1,68 @@
+# Execution tracker
+
+Created 30 December 2026. **Every task is NOT STARTED.** H0 and H1 wait for the owner's approval. Branch names are planned; none has been created.
+
+Status values: NOT STARTED, IN PROGRESS, IN REVIEW, MERGED, BLOCKED, DROPPED. A task is MERGED only with
+a commit SHA and evidence. Task details are in [01_WORK_SPLIT.md](01_WORK_SPLIT.md).
+
+## Owner tasks
+
+| ID | Task | Depends on | Status | Evidence | Remaining blockers |
+| --- | --- | --- | --- | --- | --- |
+| H0 | After approving this revision, commit only `AGENTS.md` and the eight planning documents | Owner approval | NOT STARTED | — | Waiting for Owner approval |
+| H1 | Review the parking correction, then commit it separately and unchanged | H0 | NOT STARTED | — | Waiting for H0 |
+| H2 | Free disk space (about 13 GB was free on 28 December; aim for 40 GB) and choose a cloud GPU | — | NOT STARTED | — | — |
+| H3 | Arrange a second labeller; approve the consent note | A8a text | NOT STARTED | — | Waiting for A8a text |
+| H4 | Gather evaluation images at a manageable pace, by the route chosen in decision D2 | A8a, H3 | NOT STARTED | — | Waiting for A8a, H3 |
+| H5 | Two different people label independently; a third look settles disagreements | A8a, H3 | NOT STARTED | — | Waiting for A8a, H3 |
+| H6 | Approve the one-time calibration, condition and held-out runs | A8b, H5 | NOT STARTED | — | Waiting for A8b, H5 |
+| H7 | Approve a backup, then a clean-up of test rows in `outputs/roadsense.db` | C2 | NOT STARTED | — | Waiting for C2 |
+| H8 | Provide one permitted dashcam clip as early as possible | — | NOT STARTED | — | — |
+
+## Agent tasks, in planned order
+
+| ID | Owner | Priority | Depends on | Status | Planned branch | Commit SHA | Verification | Evidence | Remaining blockers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C2 | Codex | P0 | H0, H1 | NOT STARTED | `codex/c2-test-isolation` | — | Not verified | — | Waiting for H0 |
+| A1 | Claude Code | P0 | H0 and H1 to start; C2 to merge | NOT STARTED | `claude/a1-green-ci` | — | Not verified | — | Waiting for H0 |
+| A8a | Claude Code | P0 (research) | H0, H1 | NOT STARTED | `claude/a8a-evaluation-protocol` | — | Not verified | — | Waiting for H0 |
+| C0 | Codex | P0 | C2 | NOT STARTED | `codex/c0-model-loader-deadlock` | — | Not verified | — | Waiting for dependencies |
+| A2 | Claude Code | P0 (parking) | C2; writes contract K1 first | NOT STARTED | `claude/a2-parking-provenance` | — | Not verified | — | Waiting for dependencies |
+| C1 | Codex | P0 | H1, C2; contract K1 and A2 merged for the F17 part | NOT STARTED | `codex/c1-parking-contract` | — | Not verified | — | Waiting for dependencies |
+| A3 | Claude Code | P1 | A1 | NOT STARTED | `claude/a3-research-env` | — | Not verified | — | Waiting for dependencies |
+| C3 | Codex | P0 | C0, C2 | NOT STARTED | `codex/c3-session-lifecycle` | — | Not verified | — | Waiting for dependencies |
+| C4 | Codex | P0 | C3 | NOT STARTED | `codex/c4-evidence-tracking` | — | Not verified | — | Waiting for dependencies |
+| C5 | Codex | P1 | C4 | NOT STARTED | `codex/c5-streaming-pipeline` | — | Not verified | — | Waiting for dependencies |
+| C6 | Codex | P1 | C3, C5 | NOT STARTED | `codex/c6-dashboard-state` | — | Not verified | — | Waiting for dependencies |
+| C7 | Codex | P1 | C4, C5 | NOT STARTED | `codex/c7-reviewed-report` | — | Not verified | — | Waiting for dependencies |
+| C8 | Codex | P1 | C6, C7 | NOT STARTED | `codex/c8-truthful-ui` | — | Not verified | — | Waiting for dependencies |
+| A4 | Claude Code | P1 | A8a, A3 | NOT STARTED | `claude/a4-synthetic-data` | — | Not verified | — | Waiting for dependencies |
+| A5 | Claude Code | P1 | A3, A4 | NOT STARTED | `claude/a5-ocr-feasibility` | — | Not verified | — | Waiting for dependencies |
+| A6 | Claude Code | P1 | A5 | NOT STARTED | `claude/a6-ocr-training` | — | Not verified | — | Waiting for dependencies |
+| A7 | Claude Code | P2 | C7, C4 stage counts | NOT STARTED | `claude/a7-pothole-model` | — | Not verified | — | Waiting for dependencies |
+| A8b | Claude Code | P1 | A6, A8a, development data | NOT STARTED | `claude/a8b-reliability-freeze` | — | Not verified | — | Waiting for dependencies |
+| C9 | Codex | P1 | A8b, contract K2 | NOT STARTED | `codex/c9-anpr-policy-ui` | — | Not verified | — | Waiting for dependencies |
+| A9 | Claude Code | P0 (research) | A8b, H4, H5, H6 | NOT STARTED | `claude/a9-independent-evaluation` | — | Not verified | — | Waiting for dependencies |
+| C10 | Codex | P1 | C8, C9 | NOT STARTED | `codex/c10-reproducible-start` | — | Not verified | — | Waiting for dependencies |
+| A10 | Claude Code | P1 | A9, C10 | NOT STARTED | `claude/a10-final-documents` | — | Not verified | — | Waiting for dependencies |
+
+## Contracts
+
+| ID | Contract | Drafted by | Agreed by | Status |
+| --- | --- | --- | --- | --- |
+| K1 | Parking evidence identity | Claude Code | Codex | NOT STARTED |
+| K2 | ANPR acceptance response | Claude Code | Codex | NOT STARTED |
+
+## Temporary ownership
+
+| Files | Permanent owner | Temporary owner | Until | Status |
+| --- | --- | --- | --- | --- |
+| Root `conftest.py`, `pytest.ini` | Claude Code | Codex | C2 merged and documented | NOT STARTED |
+
+## Protected data access
+
+| Data | Permitted after | Runs allowed | Used |
+| --- | --- | --- | --- |
+| Calibration set | H6 | 1 | No |
+| Challenging-condition set | H6 | 1 | No |
+| Witvix held-out split | H6 | 1 | No |

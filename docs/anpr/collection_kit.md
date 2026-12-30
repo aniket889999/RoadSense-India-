@@ -59,7 +59,7 @@ row.
 | `target` | `yes` for the plate the photo was taken for, else `no`. Exactly one `yes` per photo with a plate |
 | `vehicle_id` | Random code. Empty only for a `no_plate` row |
 | `session_id` | Random code |
-| `set` | `dev`, `cal` or `shift` |
+| `set` | `dev`, `cal` or `shift`. `train` for training-only data, which may have one label and no IDs |
 | `source` | `own` or the dataset page address |
 | `licence` | `own` or the licence shown on that page, with the download date in `notes` |
 | `permission` | `own_vehicle`, `owner_consent` or `public_permitted` |

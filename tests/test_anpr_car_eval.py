@@ -74,6 +74,12 @@ def test_one_calibration_image_per_vehicle(images):
     assert any("more than one calibration image" in e for e in errors)
 
 
+def test_single_label_is_allowed_for_training_only(images):
+    single = dict(labeler_b="", label_b="", vehicle_id="", session_id="")
+    assert ce.validate_rows([row(set="train", **single)], images)["errors"] == []
+    assert ce.validate_rows([row(set="dev", **single)], images)["errors"]
+
+
 def test_reference_prefers_adjudication():
     assert ce.reference(row(label_b="MH12AB1284", adjudicated="MH12AB1234")) == "MH12AB1234"
 

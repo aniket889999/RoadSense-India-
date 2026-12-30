@@ -32,7 +32,7 @@ COLUMNS = ("image_file", "image_sha256", "target", "vehicle_id", "session_id", "
            "adjudicated", "blur", "angle", "lighting", "plate_layout", "vehicle_type", "notes")
 VOCAB = {
     "target": {"yes", "no"},
-    "set": {"dev", "cal", "shift"},
+    "set": {"train", "dev", "cal", "shift"},
     "permission": {"own_vehicle", "owner_consent", "public_permitted"},
     "readable": {"yes", "no", "no_plate"},
     "blur": {"none", "mild", "strong"},
@@ -105,10 +105,13 @@ def validate_rows(rows: List[Dict[str, str]], image_dir: Path) -> dict:
             if row["image_sha256"].strip() != hashes[name]:
                 errors.append(f"{where}: image_sha256 is empty or wrong; run the hash command")
 
+        # Training rows may carry one publisher label and no IDs; evaluation sets may not.
+        training = row["set"].strip() == "train"
         vehicle = row["vehicle_id"].strip()
-        if (vehicle or readable != "no_plate") and not VEHICLE_ID.fullmatch(vehicle):
+        if (vehicle or (readable != "no_plate" and not training)) and not VEHICLE_ID.fullmatch(vehicle):
             errors.append(f"{where}: vehicle_id must be a random code from new-ids")
-        if not SESSION_ID.fullmatch(row["session_id"].strip()):
+        session = row["session_id"].strip()
+        if (session or not training) and not SESSION_ID.fullmatch(session):
             errors.append(f"{where}: session_id must be a random code from new-ids")
         if not row["source"].strip() or not row["licence"].strip():
             errors.append(f"{where}: source and licence are required")
@@ -123,16 +126,20 @@ def validate_rows(rows: List[Dict[str, str]], image_dir: Path) -> dict:
         else:
             boxes.add((name, _box(row)))
 
-        if not row["labeler_a"].strip() or not row["labeler_b"].strip():
+        second = row["labeler_b"].strip()
+        if not row["labeler_a"].strip() or (not second and not training):
             errors.append(f"{where}: both labeler ids are required")
-        elif row["labeler_a"].strip() == row["labeler_b"].strip():
+        elif row["labeler_a"].strip() == second:
             errors.append(f"{where}: the two labels must come from different people")
         a, b, final = norm(row["label_a"]), norm(row["label_b"]), norm(row["adjudicated"])
         if readable != "yes":
             if a or b or final:
                 errors.append(f"{where}: labels must be empty unless readable is yes")
             continue
-        if not a or not b:
+        if training and not second:
+            if not a or b or final:
+                errors.append(f"{where}: a single-label training row has label_a only")
+        elif not a or not b:
             errors.append(f"{where}: both independent labels are required")
         elif a == b:
             agree += 1
@@ -176,7 +183,8 @@ def _set_errors(rows: Sequence[Dict[str, str]]) -> List[str]:
             errors.append(f"{name}: exactly one plate must have target=yes")
         for r in group:
             vehicle, split = r["vehicle_id"].strip(), r["set"].strip()
-            session_sets[r["session_id"].strip()].add(split)
+            if r["session_id"].strip():
+                session_sets[r["session_id"].strip()].add(split)
             if vehicle:
                 vehicle_sets[vehicle].add(split)
                 if split == "cal":
@@ -190,6 +198,8 @@ def _set_errors(rows: Sequence[Dict[str, str]]) -> List[str]:
 
 def reference(row: Dict[str, str]) -> str:
     a, b, final = norm(row["label_a"]), norm(row["label_b"]), norm(row["adjudicated"])
+    if not row.get("labeler_b", "").strip() and row.get("set", "").strip() == "train":
+        return a
     return final or (a if a == b else "")
 
 
@@ -344,7 +354,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     e = sub.add_parser("evaluate")
     e.add_argument("--manifest", type=Path, required=True)
     e.add_argument("--images", type=Path, required=True)
-    e.add_argument("--set", dest="split", choices=sorted(VOCAB["set"]), required=True)
+    e.add_argument("--set", dest="split", choices=("cal", "dev", "shift"), required=True)
     e.add_argument("--device", choices=("mps", "cpu"), default="mps")
     e.add_argument("--auto-accept", action="store_true")
     e.add_argument("--frozen-pipeline-confirmed", action="store_true",

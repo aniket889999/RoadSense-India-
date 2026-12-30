@@ -408,14 +408,14 @@ async def test_occupancy_malformed_max_assessment_age_blocks(client, db_session)
 
 
 @pytest.mark.asyncio
-async def test_safe_serving_helper_blocks_traversal_symlinks_and_hash_tampering(tmp_path):
+async def test_safe_serving_helper_blocks_traversal_symlinks_and_hash_tampering(api_storage):
     """Verify _resolve_safe_parking_artifact blocks '..', symlinks, and hash mismatches."""
     from services.api.app.routers.parking import _resolve_safe_parking_artifact
     from services.api.app.core.config import settings
     import hashlib
 
-    real_media = Path(settings.MEDIA_ROOT) if hasattr(settings, "MEDIA_ROOT") else Path(tempfile.gettempdir()) / "roadsense_media"
-    jobs_dir = real_media / "parking_jobs"
+    assert settings.MEDIA_ROOT == api_storage["MEDIA_ROOT"]
+    jobs_dir = Path(api_storage["MEDIA_ROOT"]) / "parking_jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
 
     dummy_job_id = str(uuid.uuid4())

@@ -11,28 +11,14 @@ import threading
 import uuid
 import numpy as np
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from services.api.app.core.config import settings
-from services.api.app.db.session import async_session_factory, get_db
-from services.api.app.main import app, reconcile_startup_parking_jobs
+from services.api.app.main import reconcile_startup_parking_jobs
 from services.api.app.models.entities import Camera, ParkingOccupancyJob, Site
 from services.api.app.routers.parking import create_staged_upload_file, _resolve_safe_parking_artifact
 from services.api.app.services.parking_occupancy_job_manager import parking_occupancy_job_manager
 from src.parking.occupancy_contracts import OccupancyState, ParkingJobCancelled
-
-
-@pytest.fixture
-async def client(db_session):
-    async def override_get_db():
-        yield db_session
-
-    app.dependency_overrides[get_db] = override_get_db
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        yield ac
-    app.dependency_overrides.clear()
 
 
 @pytest.mark.anyio

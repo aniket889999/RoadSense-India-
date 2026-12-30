@@ -18,11 +18,18 @@ from src.anpr.runtime_contracts import AnprRuntime, OcrRead, PlateDetection, Run
 REPO = Path(__file__).resolve().parents[1]
 
 
-def test_default_policy_keeps_rapidocr_review_only_and_easyocr_unchanged():
-    assert resolve_acceptance("rapidocr", None) == resolve_acceptance("rapidocr", REVIEW_ONLY)
-    assert resolve_acceptance("rapidocr", None).review_only is True
-    easy = resolve_acceptance("easyocr", None)
-    assert easy.review_only is False and easy.minimum_confidence is None
+@pytest.mark.parametrize("engine", ["rapidocr", "easyocr"])
+def test_default_policy_is_review_only_for_every_engine(engine):
+    assert resolve_acceptance(engine, None) == resolve_acceptance(engine, REVIEW_ONLY)
+    settings = resolve_acceptance(engine, None)
+    assert settings.review_only is True and settings.minimum_confidence is None
+
+
+def test_review_only_runtime_cannot_accept_even_a_confident_well_formed_read():
+    """The EasyOCR path returns a high score and no per-read flag; the policy must still hold."""
+    plate = _read("MH12AB1234", 0.99, runtime_threshold=None, review_only=True)
+    assert plate.recognition_status == ReadStatus.NEEDS_REVIEW
+    assert plate.reason_codes == [ReasonCode.OCR_REVIEW_ONLY]
 
 
 def test_gated_policy_settings_and_unsafe_combinations():
@@ -34,13 +41,14 @@ def test_gated_policy_settings_and_unsafe_combinations():
         resolve_acceptance("rapidocr", "accept_everything")
 
 
-def _read(text, score, runtime_threshold=0.90):
+def _read(text, score, runtime_threshold=0.90, review_only=False):
     payload = BytesIO()
     Image.new("RGB", (100, 60), (40, 40, 40)).save(payload, "PNG")
     runtime = AnprRuntime(
         SimpleNamespace(detect=lambda _: [PlateDetection(PlateBox(x1=10, y1=10, x2=90, y2=50), 0.9)]),
         SimpleNamespace(recognize=lambda _: OcrRead(text, score)),
         minimum_confidence=runtime_threshold,
+        review_only=review_only,
     )
     return AnprImageService(lambda: runtime).recognize_bytes(payload.getvalue(), "image/png", "policy").plates[0]
 

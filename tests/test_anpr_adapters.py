@@ -415,7 +415,10 @@ def test_composed_adapters_integrate_with_the_image_pipeline(monkeypatch, tmp_pa
     Image.new("RGB", (160, 80), "white").save(encoded, "PNG")
     result = service.recognize_bytes(encoded.getvalue(), "image/png", "adapter-integration")
 
-    assert result.status == "COMPLETE"
+    # A confident, well-formed EasyOCR read still needs review under the default policy.
+    assert result.status == "NEEDS_REVIEW"
+    assert result.plates[0].recognition_status == "NEEDS_REVIEW"
+    assert result.plates[0].reason_codes == ["OCR_REVIEW_ONLY"]
     assert result.image_width == 160
     assert result.image_height == 80
     assert result.plates[0].bbox == PlateBox(x1=10, y1=15, x2=145, y2=60)

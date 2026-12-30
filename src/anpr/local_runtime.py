@@ -72,4 +72,5 @@ def build_local_runtime(
             crop_view=ocr_crop_view,
         )
     return AnprRuntime(detector=detector, recognizer=recognizer,
-                       minimum_confidence=acceptance.minimum_confidence)
+                       minimum_confidence=acceptance.minimum_confidence,
+                       review_only=acceptance.review_only)

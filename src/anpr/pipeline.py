@@ -177,7 +177,7 @@ class AnprImageService:
             assessment = assess_ocr_read(
                 ocr.raw_text, ocr.confidence,
                 minimum_confidence=self.minimum_confidence if runtime_threshold is None else runtime_threshold,
-                review_only=ocr.review_only,
+                review_only=ocr.review_only or getattr(self._runtime, "review_only", False),
             )
             from src.anpr.quality import assess_plate_quality
             results.append(PlateResult(

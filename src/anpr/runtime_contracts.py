@@ -50,3 +50,5 @@ class AnprRuntime:
     recognizer: PlateRecognizer
     # Engine-specific acceptance threshold from a named policy; None keeps the service default.
     minimum_confidence: float | None = None
+    # Set by a named policy: no reading from this runtime may be accepted, whatever the engine.
+    review_only: bool = False

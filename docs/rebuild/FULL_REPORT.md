@@ -1,11 +1,13 @@
 # RoadSense India: audit, plan and engineering agreement
 
+Project: **RoadSense India — Selective Indian Number Plate Recognition with Human-in-the-Loop Verification**
+
 Master document, revised 30 December 2026. Code checked at commit `7dfc0e8`. It contains the full text of
 the seven documents in `docs/rebuild/`, plus the original audit and novelty review. The earlier 18-page PDF
 is out of date.
 
-**Status: final documentation revision. H0 and H1 wait for the owner's explicit approval. No implementation,
-test, model run or Git change has been made.**
+**Status: final documentation revision. H0 (`88e5b7f`) and H1 (`84a7c46`) are committed
+locally. No implementation, test or model run has been made.**
 
 ## What changed in this revision
 
@@ -219,8 +221,9 @@ systematic literature or patent search has been done.
 # Part C. Rebuild plan
 
 Revised 30 December 2026 after Codex's independent review, against commit `7dfc0e8`.
-**Status: final documentation revision. The owner agreed to the plan in principle on 30 December 2026. H0
-and H1 wait for explicit approval of this revision. No implementation has started.**
+**Status: final documentation revision. The owner approved it and H0 is committed
+(`88e5b7f`). H1, the earlier parking correction, is committed
+(`84a7c46`). No agent task has started.**
 
 | Document | Use |
 | --- | --- |
@@ -976,7 +979,7 @@ Playwright browsers.
 
 ## 7. H0 and H1: exact files
 
-**Wait for the owner's explicit approval before either commit.** The index already holds two unrelated staged
+**H0 (`88e5b7f`) and H1 (`84a7c46`) are committed locally.** The index already holds two unrelated staged
 entries. A plain `git commit`, `git add .`, `git add -A` or `git commit -a` would include the wrong files.
 
 **H0, nine files:** `AGENTS.md` and, in `docs/rebuild/`, `00_REBUILD_PLAN.md`, `01_WORK_SPLIT.md`,
@@ -1411,8 +1414,9 @@ library. Follow the college's rule on AI assistance.
 
 # Part G. Findings F1–F19
 
-Revised 30 December 2026 against commit `7dfc0e8` on `docs/rebuild-plan`. HEAD has not moved since
-the Codex review. Every finding below was checked again by reading the source. **No test, server,
+Revised 30 December 2026 against commit `7dfc0e8` on `docs/rebuild-plan`. The later commit
+`88e5b7f` adds documents only. `84a7c46` then commits the F1 parking correction, so line numbers
+for F1 refer to `7dfc0e8`. Every finding below was checked again by reading the source. **No test, server,
 model or browser was run**, so runtime behaviour is unverified throughout.
 
 Paths starting with `routers/`, `services/`, `main.py` are under `services/api/app/`.
@@ -1647,17 +1651,18 @@ container exists.
 
 # Part H. Execution tracker
 
-Created 30 December 2026. **Every task is NOT STARTED.** H0 and H1 wait for the owner's approval. Branch names are planned; none has been created.
+Created 30 December 2026. **Every agent task is NOT STARTED.** H0 and H1 are committed locally. Branch names are planned; none has been created.
 
-Status values: NOT STARTED, IN PROGRESS, IN REVIEW, MERGED, BLOCKED, DROPPED. A task is MERGED only with
+Status values: NOT STARTED, IN PROGRESS, IN REVIEW, COMMITTED LOCAL (committed, not pushed or merged),
+MERGED, BLOCKED, DROPPED. A task is COMMITTED LOCAL or MERGED only with
 a commit SHA and evidence. Task details are in 01_WORK_SPLIT.md (Part D).
 
 ## Owner tasks
 
 | ID | Task | Depends on | Status | Evidence | Remaining blockers |
 | --- | --- | --- | --- | --- | --- |
-| H0 | After approving this revision, commit only `AGENTS.md` and the eight planning documents | Owner approval | NOT STARTED | — | Waiting for Owner approval |
-| H1 | Review the parking correction, then commit it separately and unchanged | H0 | NOT STARTED | — | Waiting for H0 |
+| H0 | After approving this revision, commit only `AGENTS.md` and the eight planning documents | Owner approval | COMMITTED LOCAL | `88e5b7f` on `docs/rebuild-plan` | — |
+| H1 | Review the parking correction, then commit it separately and unchanged | H0 | COMMITTED LOCAL | `84a7c46`; reviewed by reading, no browser or test run | — |
 | H2 | Free disk space (about 13 GB was free on 28 December; aim for 40 GB) and choose a cloud GPU | — | NOT STARTED | — | — |
 | H3 | Arrange a second labeller; approve the consent note | A8a text | NOT STARTED | — | Waiting for A8a text |
 | H4 | Gather evaluation images at a manageable pace, by the route chosen in decision D2 | A8a, H3 | NOT STARTED | — | Waiting for A8a, H3 |
@@ -1670,9 +1675,9 @@ a commit SHA and evidence. Task details are in 01_WORK_SPLIT.md (Part D).
 
 | ID | Owner | Priority | Depends on | Status | Planned branch | Commit SHA | Verification | Evidence | Remaining blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| C2 | Codex | P0 | H0, H1 | NOT STARTED | `codex/c2-test-isolation` | — | Not verified | — | Waiting for H0 |
-| A1 | Claude Code | P0 | H0 and H1 to start; C2 to merge | NOT STARTED | `claude/a1-green-ci` | — | Not verified | — | Waiting for H0 |
-| A8a | Claude Code | P0 (research) | H0, H1 | NOT STARTED | `claude/a8a-evaluation-protocol` | — | Not verified | — | Waiting for H0 |
+| C2 | Codex | P0 | H0, H1 | NOT STARTED | `codex/c2-test-isolation` | — | Not verified | — | Waiting for owner go-ahead |
+| A1 | Claude Code | P0 | H0 and H1 to start; C2 to merge | NOT STARTED | `claude/a1-green-ci` | — | Not verified | — | Waiting for owner go-ahead |
+| A8a | Claude Code | P0 (research) | H0, H1 | NOT STARTED | `claude/a8a-evaluation-protocol` | — | Not verified | — | Waiting for owner go-ahead |
 | C0 | Codex | P0 | C2 | NOT STARTED | `codex/c0-model-loader-deadlock` | — | Not verified | — | Waiting for dependencies |
 | A2 | Claude Code | P0 (parking) | C2; writes contract K1 first | NOT STARTED | `claude/a2-parking-provenance` | — | Not verified | — | Waiting for dependencies |
 | C1 | Codex | P0 | H1, C2; contract K1 and A2 merged for the F17 part | NOT STARTED | `codex/c1-parking-contract` | — | Not verified | — | Waiting for dependencies |

@@ -1,5 +1,7 @@
 # Work split: Claude Code, Codex and the owner
 
+Project: **RoadSense India — Selective Indian Number Plate Recognition with Human-in-the-Loop Verification**
+
 Revised 30 December 2026. This is the engineering agreement. The split was accepted in principle by the owner and
 Codex on 30 December 2026.
 
@@ -543,7 +545,7 @@ Playwright browsers.
 
 ## 7. H0 and H1: exact files
 
-**Wait for the owner's explicit approval before either commit.** The index already holds two unrelated staged
+**H0 (`88e5b7f`) and H1 (`84a7c46`) are committed locally.** The index already holds two unrelated staged
 entries. A plain `git commit`, `git add .`, `git add -A` or `git commit -a` would include the wrong files.
 
 **H0, nine files:** `AGENTS.md` and, in `docs/rebuild/`, `00_REBUILD_PLAN.md`, `01_WORK_SPLIT.md`,

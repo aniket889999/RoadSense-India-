@@ -1,8 +1,9 @@
 # RoadSense India: rebuild plan
 
 Revised 30 December 2026 after Codex's independent review, against commit `7dfc0e8`.
-**Status: final documentation revision. The owner agreed to the plan in principle on 30 December 2026. H0
-and H1 wait for explicit approval of this revision. No implementation has started.**
+**Status: final documentation revision. The owner approved it and H0 is committed
+(`88e5b7f`). H1, the earlier parking correction, is committed
+(`84a7c46`). No agent task has started.**
 
 | Document | Use |
 | --- | --- |

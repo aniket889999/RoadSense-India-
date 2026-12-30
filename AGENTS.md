@@ -1,5 +1,7 @@
 # RoadSense India: instructions for coding agents
 
+Project: **RoadSense India — Selective Indian Number Plate Recognition with Human-in-the-Loop Verification**
+
 Read before any change: `docs/rebuild/00_REBUILD_PLAN.md`, `01_WORK_SPLIT.md`,
 `04_BASELINE_FINDINGS.md`. For ANPR or data work, also read `02_ML_PLAN.md`. Edit only files you own.
 

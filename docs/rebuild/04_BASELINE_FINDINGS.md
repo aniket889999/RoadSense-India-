@@ -1,7 +1,10 @@
 # Baseline findings F1–F19
 
-Revised 30 December 2026 against commit `7dfc0e8` on `docs/rebuild-plan`. HEAD has not moved since
-the Codex review. Every finding below was checked again by reading the source. **No test, server,
+Project: **RoadSense India — Selective Indian Number Plate Recognition with Human-in-the-Loop Verification**
+
+Revised 30 December 2026 against commit `7dfc0e8` on `docs/rebuild-plan`. The later commit
+`88e5b7f` adds documents only. `84a7c46` then commits the F1 parking correction, so line numbers
+for F1 refer to `7dfc0e8`. Every finding below was checked again by reading the source. **No test, server,
 model or browser was run**, so runtime behaviour is unverified throughout.
 
 Paths starting with `routers/`, `services/`, `main.py` are under `services/api/app/`.

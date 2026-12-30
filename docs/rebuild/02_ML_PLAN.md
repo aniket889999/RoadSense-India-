@@ -1,5 +1,7 @@
 # ML plan
 
+Project: **RoadSense India — Selective Indian Number Plate Recognition with Human-in-the-Loop Verification**
+
 Revised 30 December 2026. No training or evaluation has been run for this revision.
 
 ## 1. Where we start

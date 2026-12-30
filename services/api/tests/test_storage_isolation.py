@@ -66,3 +66,26 @@ def test_record_root():
 """, MEDIA_ROOT=str(tmp_path / "outside-media"))
     assert result.returncode == 0, result.stdout + result.stderr
     assert not Path((tmp_path / "used_root").read_text()).exists()
+
+
+@pytest.mark.asyncio
+async def test_requests_and_workers_share_only_the_test_database(session_factory, api_storage):
+    from services.api.app import main
+    from services.api.app.core.config import settings
+    from services.api.app.db import session as db
+    from services.api.app.models.entities import Site
+    from services.api.app.services import (
+        parking_occupancy_job_manager,
+        stability_job_manager,
+        video_processor,
+    )
+
+    assert db.engine is main.engine
+    assert str(db.engine.url) == settings.DATABASE_URL == api_storage["DATABASE_URL"]
+    assert db.async_session_factory is session_factory
+    async for session in db.get_db():
+        session.add(Site(id="storage-probe", name="Isolated"))
+    for worker in (video_processor, stability_job_manager, parking_occupancy_job_manager):
+        assert worker.async_session_factory is session_factory
+        async with worker.async_session_factory() as session:
+            assert (await session.get(Site, "storage-probe")).name == "Isolated"

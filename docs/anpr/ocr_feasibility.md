@@ -27,11 +27,17 @@ learning rate 0.0001, CPU, about 4 minutes (about 1.2 images per second).
 | Paddle export against ONNX Runtime, same input | Largest output difference 0.00009; texts identical |
 | Training framework (`tools/infer_rec.py`) against ONNX | 32 of 32 same text |
 | App adapter against plain ONNX Runtime, same input | Identical output (checked on one crop) |
-| App adapter with its own image preparation | 31 of 32 same text |
+| App adapter against plain ONNX Runtime, both in the app environment | 32 of 32 same text |
+| Same texts as the export environment | 31 of 32 |
 | Time per crop, ONNX Runtime on CPU | 7 ms |
 
-The one different text came with different image preparation: OpenCV 5.0 and 5.1 resize some
-pixels one grey level apart, and the adapter prepares crops its own way.
+**The 31 of 32.** The export environment has OpenCV 5.1 and the app environment 5.0. They resize
+some pixels one grey level apart, which changed one reading of a barely trained model. Inside one
+environment the adapter and plain ONNX Runtime agree on every crop. So the export is sound, and the
+OCR environment for A6 should pin the app's OpenCV version before any comparison is reported.
+
+A second difference was found and corrected: the parity script squeezed crops wider than 320 pixels
+at height 48, while the reader widens its input. None of the 32 crops is that wide.
 
 The trained model read 1 of 32 synthetic plates exactly. That is expected after 24 steps and is
 **not** an accuracy result.

@@ -27,14 +27,19 @@ def sha256(path: Path) -> str:
 
 
 def preprocess(path: Path):
-    """PaddleOCR's recognition input: height 48, width up to 320, scaled to [-1, 1], right-padded."""
+    """The reader's recognition input: height 48, scaled to [-1, 1], right-padded to 320 or wider.
+
+    Matches RapidOCR's resize_norm_img, which widens the input for long crops instead of squeezing.
+    """
     import cv2
     import numpy as np
 
     image = cv2.imread(str(path))
-    width = min(320, int(math.ceil(48 * image.shape[1] / image.shape[0])))
+    ratio = image.shape[1] / image.shape[0]
+    total = int(48 * max(ratio, 320 / 48))
+    width = min(total, int(math.ceil(48 * ratio)))
     resized = cv2.resize(image, (width, 48)).astype("float32").transpose(2, 0, 1)
-    padded = np.zeros((1, 3, 48, 320), dtype="float32")
+    padded = np.zeros((1, 3, 48, total), dtype="float32")
     padded[0, :, :, :width] = (resized / 255 - 0.5) / 0.5
     return padded
 
@@ -98,20 +103,29 @@ def parity(args) -> int:
 
 def adapter(args) -> int:
     import cv2
+    import onnxruntime
     from src.anpr.ocr import RapidOcrPlateRecognizer
 
     recognizer = RapidOcrPlateRecognizer(
         model_dir=args.model_dir, repo_root=ROOT, rec_model_path=args.model, rec_model_sha256=sha256(ROOT / args.model))
-    expected = json.loads(args.expected.read_text(encoding="utf-8"))["texts"]
-    same = read = 0
-    for name, text in expected.items():
+    exported = json.loads(args.expected.read_text(encoding="utf-8"))["texts"]
+    session = onnxruntime.InferenceSession(str(ROOT / args.model), providers=["CPUExecutionProvider"])
+    characters = session.get_modelmeta().custom_metadata_map["character"].splitlines()
+    same = same_as_export = read = 0
+    for name, text in exported.items():
         image = cv2.imread(str(args.images / name))
         result, _ = recognizer._engine(image, use_det=False, use_cls=False, use_rec=True)
-        same += (result[0][0] if result else "").strip() == text.strip()
+        engine_text = (result[0][0] if result else "").strip()
+        # Judged inside one environment: a different OpenCV resizes a few pixels differently.
+        plain = session.run(None, {session.get_inputs()[0].name: preprocess(args.images / name)})[0]
+        same += engine_text == decode(plain[0], characters).strip()
+        same_as_export += engine_text == text.strip()
         read += bool(recognizer.recognize(image).raw_text)
-    report = {"samples": len(expected), "same_text_as_parity": same, "full_adapter_returned_text": read}
+    report = {"samples": len(exported), "same_text_as_plain_onnx": same,
+              "same_text_as_export_environment": same_as_export, "full_adapter_returned_text": read,
+              "opencv": cv2.__version__}
     print(json.dumps(report))
-    return 0 if same == len(expected) else 1
+    return 0 if same == len(exported) else 1
 
 
 def main(argv=None) -> int:

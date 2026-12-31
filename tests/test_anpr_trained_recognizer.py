@@ -57,3 +57,15 @@ def test_ctc_decode_collapses_repeats_and_drops_blanks():
     steps = [1, 1, 0, 1, 2, 2, 0, 3]
     probabilities = np.eye(4)[steps]
     assert feasibility.decode(probabilities, ["A", "B"]) == "AAB "
+
+
+@pytest.mark.parametrize("shape", [(43, 187), (40, 400)])  # narrower and wider than the 320 input
+def test_parity_preprocessing_matches_the_reader(tmp_path, shape):
+    cv2 = pytest.importorskip("cv2")
+    recognize = pytest.importorskip("rapidocr_onnxruntime.ch_ppocr_rec.text_recognize")
+    image = np.random.default_rng(0).integers(0, 255, (*shape, 3), dtype=np.uint8)
+    cv2.imwrite(str(tmp_path / "crop.png"), image)
+    reader = types.SimpleNamespace(rec_image_shape=[3, 48, 320])
+    ratio = max(320 / 48, shape[1] / shape[0])
+    expected = recognize.TextRecognizer.resize_norm_img(reader, image, ratio)
+    np.testing.assert_allclose(feasibility.preprocess(tmp_path / "crop.png")[0], expected, atol=1e-6)

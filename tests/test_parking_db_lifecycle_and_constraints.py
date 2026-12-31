@@ -1,7 +1,9 @@
 """Tests for database constraints, partial indexes, and Alembic migrations."""
 
+import contextlib
 import os
 import shutil
+import sqlite3
 import tempfile
 import uuid
 from pathlib import Path
@@ -134,27 +136,67 @@ def test_partial_unique_index_one_verified_layout_per_camera(sqlite_db):
     assert session.query(ParkingLayoutRevision).count() == 3
 
 
-def test_alembic_upgrade_downgrade_cycle():
-    """Verify Alembic migration upgrade to head, downgrade -1, upgrade to head on a disposable database."""
+def _migration_runner(monkeypatch, tmp_path):
+    """Point Alembic at a database in tmp_path and check that before every migration.
+
+    alembic/env.py reads settings.DATABASE_URL and ignores a URL set on the Config.
+    """
     from alembic import command
     from alembic.config import Config
+    from sqlalchemy.engine import make_url
 
-    tmp_dir = tempfile.mkdtemp(prefix="roadsense_alembic_test_")
-    db_path = Path(tmp_dir) / "alembic_test.db"
-    db_url = f"sqlite:///{db_path}"
+    from services.api.app.core.config import settings
 
-    alembic_ini_path = Path(__file__).resolve().parent.parent / "services" / "api" / "alembic.ini"
-    alembic_cfg = Config(str(alembic_ini_path))
-    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+    db_path = tmp_path / "migration.db"
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = Config(str(Path(__file__).resolve().parent.parent / "services" / "api" / "alembic.ini"))
 
-    try:
-        # Upgrade to head
-        command.upgrade(alembic_cfg, "head")
+    def migrate(direction, revision):
+        target = Path(make_url(settings.DATABASE_URL).database or "").resolve()
+        if not target.is_relative_to(tmp_path.resolve()):
+            raise RuntimeError(f"Refusing to migrate a database outside the test directory: {target}")
+        getattr(command, direction)(config, revision)
 
-        # Downgrade one revision
-        command.downgrade(alembic_cfg, "-1")
+    return db_path, migrate
 
-        # Re-upgrade to head
-        command.upgrade(alembic_cfg, "head")
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+def _revision_and_schema(db_path):
+    with contextlib.closing(sqlite3.connect(db_path)) as db:
+        revision = [row[0] for row in db.execute("SELECT version_num FROM alembic_version")]
+        schema = {
+            name: {column[1] for column in db.execute(f'PRAGMA table_info("{name}")')}
+            for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    return revision, schema
+
+
+def test_alembic_upgrade_downgrade_cycle(monkeypatch, tmp_path):
+    """Upgrade, downgrade and re-upgrade the approach-zone hazard migration on a disposable database."""
+    db_path, migrate = _migration_runner(monkeypatch, tmp_path)
+
+    migrate("upgrade", "e6f7a8b9c0d1")
+    revision, upgraded = _revision_and_schema(db_path)
+    assert revision == ["e6f7a8b9c0d1"]
+    assert "approach_zone_id" in upgraded["parking_hazard_associations"]
+
+    migrate("downgrade", "d5e6f7a8b9c0")
+    revision, downgraded = _revision_and_schema(db_path)
+    assert revision == ["d5e6f7a8b9c0"]
+    assert "approach_zone_id" not in downgraded["parking_hazard_associations"]
+
+    migrate("upgrade", "e6f7a8b9c0d1")
+    assert _revision_and_schema(db_path) == (["e6f7a8b9c0d1"], upgraded)
+    migrate("upgrade", "head")
+
+
+def test_migration_guard_refuses_a_database_outside_the_test_directory(monkeypatch, tmp_path):
+    from services.api.app.core.config import settings
+
+    inside = tmp_path / "test"
+    inside.mkdir()
+    outside = tmp_path / "application.db"
+    _, migrate = _migration_runner(monkeypatch, inside)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{outside}")
+    with pytest.raises(RuntimeError, match="outside the test directory"):
+        migrate("upgrade", "head")
+    assert not outside.exists()

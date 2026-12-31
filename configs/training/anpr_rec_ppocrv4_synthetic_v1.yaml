@@ -12,8 +12,11 @@ paddleocr:
   pretrained_sha256: d44bb3a571b719cfd8ac2949ecc8a5777107ced0a00b98808ab5112b74ee8a46
 overrides:
   Global.seed: 101
+  Global.log_smooth_window: 1       # log each step, not a 20-step median
   Global.epoch_num: 20
-  Global.save_epoch_step: 1
+  Global.save_epoch_step: 5          # spare checkpoints in case a stop damages latest
+  Global.eval_batch_step: [0, 2000]
+  Global.use_gpu: true
   Global.print_batch_step: 50
   Global.distributed: false
   Optimizer.lr.learning_rate: 0.0001

@@ -10,9 +10,11 @@ Tests:
 
 import hashlib
 import math
+import contextlib
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import tempfile
 from typing import Tuple
 
@@ -297,30 +299,64 @@ def test_synthetic_video_stability_assessment(tmp_path):
     assert res_moving.operational_gate == OperationalGate.BLOCKED
 
 
-def test_alembic_stability_migration_upgrade_downgrade():
-    """Verify Alembic migration upgrade to head, downgrade one revision, upgrade to head with stability table."""
+def _migration_runner(monkeypatch, tmp_path):
+    """Point Alembic at a database in tmp_path and check that before every migration.
+
+    alembic/env.py reads settings.DATABASE_URL and ignores a URL set on the Config.
+    """
     from alembic import command
     from alembic.config import Config
+    from sqlalchemy.engine import make_url
 
-    tmp_dir = tempfile.mkdtemp(prefix="roadsense_stability_alembic_")
-    db_path = Path(tmp_dir) / "stability_test.db"
-    db_url = f"sqlite:///{db_path}"
+    from services.api.app.core.config import settings
 
-    alembic_ini_path = Path(__file__).resolve().parent.parent / "services" / "api" / "alembic.ini"
-    alembic_cfg = Config(str(alembic_ini_path))
-    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+    db_path = tmp_path / "migration.db"
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = Config(str(Path(__file__).resolve().parent.parent / "services" / "api" / "alembic.ini"))
 
-    try:
-        # Upgrade to head (applies f6a7b8c9d0e1)
-        command.upgrade(alembic_cfg, "head")
+    def migrate(direction, revision):
+        target = Path(make_url(settings.DATABASE_URL).database or "").resolve()
+        if not target.is_relative_to(tmp_path.resolve()):
+            raise RuntimeError(f"Refusing to migrate a database outside the test directory: {target}")
+        getattr(command, direction)(config, revision)
 
-        # Downgrade one revision
-        command.downgrade(alembic_cfg, "-1")
+    return db_path, migrate
 
-        # Re-upgrade to head
-        command.upgrade(alembic_cfg, "head")
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+def _revision_and_schema(db_path):
+    with contextlib.closing(sqlite3.connect(db_path)) as db:
+        revision = [row[0] for row in db.execute("SELECT version_num FROM alembic_version")]
+        schema = {
+            name: {column[1] for column in db.execute(f'PRAGMA table_info("{name}")')}
+            for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    return revision, schema
+
+
+def test_alembic_stability_migration_upgrade_downgrade(monkeypatch, tmp_path):
+    """Upgrade, downgrade and re-upgrade the two camera stability migrations on a disposable database."""
+    db_path, migrate = _migration_runner(monkeypatch, tmp_path)
+
+    migrate("upgrade", "a1b2c3d4e5f6")
+    revision, upgraded = _revision_and_schema(db_path)
+    assert revision == ["a1b2c3d4e5f6"]
+    assert "status" in upgraded["camera_stability_assessments"]
+    assert "camera_stability_audit_events" in upgraded
+
+    migrate("downgrade", "f6a7b8c9d0e1")  # audit trail and lifecycle columns
+    revision, schema = _revision_and_schema(db_path)
+    assert revision == ["f6a7b8c9d0e1"]
+    assert "status" not in schema["camera_stability_assessments"]
+    assert "camera_stability_audit_events" not in schema
+
+    migrate("downgrade", "e5f6a7b8c9d0")  # the assessments table itself
+    revision, schema = _revision_and_schema(db_path)
+    assert revision == ["e5f6a7b8c9d0"]
+    assert "camera_stability_assessments" not in schema
+
+    migrate("upgrade", "a1b2c3d4e5f6")
+    assert _revision_and_schema(db_path) == (["a1b2c3d4e5f6"], upgraded)
+    migrate("upgrade", "head")
 
 
 def test_real_parking_video_read_only_negative_check():

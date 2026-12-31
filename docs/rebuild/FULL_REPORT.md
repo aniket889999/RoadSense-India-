@@ -1681,7 +1681,7 @@ a commit SHA and evidence. Task details are in 01_WORK_SPLIT.md (Part D).
 | C0 | Codex | P0 | C2 | NOT STARTED | `codex/c0-model-loader-deadlock` | — | Not verified | — | Waiting for dependencies |
 | A2 | Claude Code | P0 (parking) | C2; writes contract K1 first | NOT STARTED | `claude/a2-parking-provenance` | — | Not verified | — | Waiting for dependencies |
 | C1 | Codex | P0 | H1, C2; contract K1 and A2 merged for the F17 part | NOT STARTED | `codex/c1-parking-contract` | — | Not verified | — | Waiting for dependencies |
-| A3 | Claude Code | P1 | A1 | NOT STARTED | `claude/a3-research-env` | — | Not verified | — | Waiting for dependencies |
+| A3 | Claude Code | P1 | A1 | COMMITTED LOCAL | `claude/a3-a5-ocr-feasibility` | `6a0d053` | 226 ANPR tests passed in the new research environment; reinstall from lock not tested | `environments/`, `docs/anpr/ocr_feasibility.md` | Linux GPU lock for A6; A1 not yet merged |
 | C3 | Codex | P0 | C0, C2 | NOT STARTED | `codex/c3-session-lifecycle` | — | Not verified | — | Waiting for dependencies |
 | C4 | Codex | P0 | C3 | NOT STARTED | `codex/c4-evidence-tracking` | — | Not verified | — | Waiting for dependencies |
 | C5 | Codex | P1 | C4 | NOT STARTED | `codex/c5-streaming-pipeline` | — | Not verified | — | Waiting for dependencies |
@@ -1689,7 +1689,7 @@ a commit SHA and evidence. Task details are in 01_WORK_SPLIT.md (Part D).
 | C7 | Codex | P1 | C4, C5 | NOT STARTED | `codex/c7-reviewed-report` | — | Not verified | — | Waiting for dependencies |
 | C8 | Codex | P1 | C6, C7 | NOT STARTED | `codex/c8-truthful-ui` | — | Not verified | — | Waiting for dependencies |
 | A4 | Claude Code | P1 | A8a, A3 | COMMITTED LOCAL | `claude/a4-dataset-builder` | `be189da` | 223 ANPR tests passed locally; no real data used | `docs/anpr/dataset_builder.md` | Built before A3, on unmerged A8a; dataset card and hashes need real data; Witvix check needs owner approval |
-| A5 | Claude Code | P1 | A3, A4 | NOT STARTED | `claude/a5-ocr-feasibility` | — | Not verified | — | Waiting for dependencies |
+| A5 | Claude Code | P1 | A3, A4 | COMMITTED LOCAL | `claude/a3-a5-ocr-feasibility` | `6a0d053` | Export parity 32/32; adapter 31/32 (image preparation); no accuracy result | `docs/anpr/ocr_feasibility.md` (go) | Owner go-ahead for A6; cloud GPU; A3 and A4 unmerged |
 | A6 | Claude Code | P1 | A5 | NOT STARTED | `claude/a6-ocr-training` | — | Not verified | — | Waiting for dependencies |
 | A7 | Claude Code | P2 | C7, C4 stage counts | NOT STARTED | `claude/a7-pothole-model` | — | Not verified | — | Waiting for dependencies |
 | A8b | Claude Code | P1 | A6, A8a, development data | NOT STARTED | `claude/a8b-reliability-freeze` | — | Not verified | — | Waiting for dependencies |

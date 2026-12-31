@@ -411,6 +411,8 @@ class RapidOcrPlateRecognizer:
         repo_root: Optional[Path] = None,
         crop_view: Optional[str] = None,
         review_only: bool = True,
+        rec_model_path: Optional[str] = None,
+        rec_model_sha256: Optional[str] = None,
     ) -> None:
         raw_crop_view = (
             os.environ.get(ENV_OCR_CROP_VIEW, "resized_bgr")
@@ -442,6 +444,15 @@ class RapidOcrPlateRecognizer:
             ) from exc
 
         det_path, cls_path, rec_path = weight_files
+        if rec_model_path is not None:
+            # Trained recognizers are passed in code with their hash; nothing in the environment
+            # can swap the pinned production model.
+            rec_path = verify_confinement_under_models(
+                rec_model_path, repo_root=repo_root, expect_directory=False, setting_name="rec_model_path"
+            )
+            if not rec_model_sha256 or _compute_file_sha256(rec_path) != rec_model_sha256:
+                raise RuntimeUnavailable("Trained recognizer SHA-256 mismatch.")
+            weight_files = [det_path, cls_path, rec_path]
         try:
             engine = RapidOCR(
                 det_model_path=str(det_path),

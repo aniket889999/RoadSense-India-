@@ -41,7 +41,7 @@ a commit SHA and evidence. Task details are in [01_WORK_SPLIT.md](01_WORK_SPLIT.
 | C8 | Codex | P1 | C6, C7 | NOT STARTED | `codex/c8-truthful-ui` | — | Not verified | — | Waiting for dependencies |
 | A4 | Claude Code | P1 | A8a, A3 | COMMITTED LOCAL | `claude/a4-dataset-builder` | `be189da` | 223 ANPR tests passed locally; no real data used | `docs/anpr/dataset_builder.md` | Built before A3, on unmerged A8a; dataset card and hashes need real data; Witvix check needs owner approval |
 | A5 | Claude Code | P1 | A3, A4 | COMMITTED LOCAL | `claude/a3-a5-ocr-feasibility` | `6a0d053` | Export parity 32/32; adapter 31/32 (image preparation); no accuracy result | `docs/anpr/ocr_feasibility.md` (go) | Owner go-ahead for A6; cloud GPU; A3 and A4 unmerged |
-| A6 | Claude Code | P1 | A5 | NOT STARTED | `claude/a6-ocr-training` | — | Not verified | — | Waiting for dependencies |
+| A6 | Claude Code | P1 | A5 | NOT STARTED | `claude/a3-a5-ocr-feasibility` | `e390a36` | Readiness rehearsed on CPU; no training | `docs/anpr/a6_kaggle_launch.md` | Owner approval to upload and train |
 | A7 | Claude Code | P2 | C7, C4 stage counts | NOT STARTED | `claude/a7-pothole-model` | — | Not verified | — | Waiting for dependencies |
 | A8b | Claude Code | P1 | A6, A8a, development data | NOT STARTED | `claude/a8b-reliability-freeze` | — | Not verified | — | Waiting for dependencies |
 | C9 | Codex | P1 | A8b, contract K2 | NOT STARTED | `codex/c9-anpr-policy-ui` | — | Not verified | — | Waiting for dependencies |

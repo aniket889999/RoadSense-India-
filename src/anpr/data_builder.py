@@ -72,7 +72,10 @@ def find_leakage(items: Sequence[Item], near_distance: int = NEAR_DISTANCE) -> l
 
 
 def export_crops(rows_by_image: dict[str, list[dict]], image_dir: Path, output: Path, box_of, reference) -> dict[str, int]:
-    """Write ``<set>/<image>_<n>.png`` and ``<set>.tsv`` (path, label) for readable train/dev plates."""
+    """Write ``<set>/<stem>_<name hash>_<n>.png`` and ``<set>.tsv`` (path, label) for readable train/dev plates.
+
+    The hash of the sheet's image name keeps a/car.jpg, b/car.jpg and a/car.png apart.
+    """
     lines: dict[str, list[str]] = {split: [] for split in EXPORTED_SETS}
     for name, rows in sorted(rows_by_image.items()):
         split = rows[0]["set"].strip()
@@ -83,11 +86,12 @@ def export_crops(rows_by_image: dict[str, list[dict]], image_dir: Path, output: 
             continue
         with Image.open(image_dir / name) as source:
             upright = ImageOps.exif_transpose(source).convert("RGB")
+        stem = f"{Path(name).stem}_{hashlib.sha256(name.encode()).hexdigest()[:8]}"
         for number, row in enumerate(readable):
             box = box_of(row)
             if box[2] > upright.width or box[3] > upright.height:
                 raise ValueError(f"{name}: a plate box is outside the image")
-            relative = f"{split}/{Path(name).stem}_{number}.png"
+            relative = f"{split}/{stem}_{number}.png"
             (output / split).mkdir(parents=True, exist_ok=True)
             upright.crop(tuple(int(round(v)) for v in box)).save(output / relative)
             lines[split].append(f"{relative}\t{reference(row)}")

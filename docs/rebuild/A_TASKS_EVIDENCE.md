@@ -9,10 +9,24 @@ Nothing here is merged. No calibration, shift or held-out data was used.
 | A8a protocol | `claude/a8a-evaluation-protocol` `5949e83`, local | 217 ANPR tests | Codex review; D6; contract K2 |
 | A3 environments | `claude/a3-a5-ocr-feasibility`, local | ANPR tests in the research environment; OCR imports | Reinstall from lock; Linux lock |
 | A4 dataset builder | `claude/a4-dataset-builder` `d44b3b3`; collision fix `a82e7c1` on the A3/A5 branch | Collision reproduced, then fixed with a test | Real data; Witvix overlap check (needs approval) |
-| A5 feasibility | `claude/a3-a5-ocr-feasibility`, local | Export parity 32/32; adapter 32/32 in one environment | Accuracy (not measured) |
-| A6 readiness | Notebook, runner and report scripts, `e390a36` | On CPU: stop, resume and schedule check; two-session notebook rehearsal; export parity 32/32 | Linux install, GPU, Kaggle paths, training speed |
+| A5 feasibility | `claude/a3-a5-ocr-feasibility`, local | Export parity 32/32. Adapter against plain ONNX Runtime, same environment: 32/32. Across environments (OpenCV 5.0 and 5.1): 31/32 | Accuracy (not measured) |
+| A6 readiness | Notebook, runner, report scripts `e390a36`; minimal bundle `2031d0f` | **CPU rehearsal only:** stop, resume, schedule check, two sessions, export parity 32/32. Bundle contents and imports tested offline | **GPU:** Linux install, Paddle on a T4, Kaggle paths, speed, saved output. Owner reports a probe run; no output received |
 
-ANPR tests on the A3/A5 branch: 232 passed in the application `.venv`.
+## Open pull requests (read 31 December)
+
+| PR | Head → base | Checks |
+| --- | --- | --- |
+| 14 (A1) | `4e6fc16` → `main` | Python fails (4 tests, R1 and R2); frontend passes |
+| 15 (C2, Codex) | `93b838a` → `main` | Python fails (same set as `main` when read); frontend passes |
+| 16 (migration tests) | `bc3d235` → PR 15's branch | No checks run for this base |
+
+None is merged.
+
+**First A6 bundle** (built from `e390a36`, the one to hand at upload time): searched, no private paths,
+names or secrets; it also carries unrelated scripts, pothole configs and macOS locks. Its run code is the
+same as in the minimal bundle.
+
+ANPR tests on the A3/A5 branch: 234 passed in the application `.venv`.
 
 **Do not push `2d08410`** (`claude/a1-ci-fixes`, local) or its copies on `claude/a1-green-ci`: it is the first
 version of the migration test fix and conflicts with `bc3d235`, which replaces it.

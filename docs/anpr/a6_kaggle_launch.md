@@ -9,11 +9,12 @@ From the OCR worktree (`roadsense-worktrees/a1`):
 "/Users/aniket/Downloads/ROADSENSE INDIA CUSTOM ML/.venv/bin/python" scripts/make_a6_bundle.py --downloads /Users/aniket/Downloads/roadsense-envs/downloads
 ```
 
-This writes `outputs/a6_bundle.zip` (about 175 MB): this repository's ANPR code, PaddleOCR 3.8.0 and
-its pretrained weights. No images, plate text or credentials.
+This writes `outputs/a6_bundle_<commit>.zip` (about 170 MB): the files listed in
+`scripts/make_a6_bundle.py`, PaddleOCR 3.8.0 and its pretrained weights. No images, plate text or
+credentials.
 
 ## On Kaggle
-1. **Datasets → New dataset**, upload `a6_bundle.zip`, keep it **Private**.
+1. **Datasets → New dataset**, upload that zip, keep it **Private**.
 2. **Code → New notebook → File → Import notebook**: `notebooks/a6_kaggle_synthetic.ipynb`.
 3. Add the dataset as input. Settings: **Accelerator GPU T4**, **Internet On** (needs a phone-verified account).
 4. Leave `MODE = "probe"`. **Save Version → Save & Run All**.

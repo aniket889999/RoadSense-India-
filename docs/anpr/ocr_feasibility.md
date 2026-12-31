@@ -33,8 +33,8 @@ learning rate 0.0001, CPU, about 4 minutes (about 1.2 images per second).
 
 **The 31 of 32.** The export environment has OpenCV 5.1 and the app environment 5.0. They resize
 some pixels one grey level apart, which changed one reading of a barely trained model. Inside one
-environment the adapter and plain ONNX Runtime agree on every crop. So the export is sound, and the
-OCR environment for A6 should pin the app's OpenCV version before any comparison is reported.
+environment the adapter and plain ONNX Runtime agree on every crop. So the export is sound, and A6
+comparisons are to be run in the app environment.
 
 A second difference was found and corrected: the parity script squeezed crops wider than 320 pixels
 at height 48, while the reader widens its input. None of the 32 crops is that wide.

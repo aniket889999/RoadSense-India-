@@ -1,172 +1,211 @@
-# RoadSense India — ANPR and Visual Inspection Platform
+# RoadSense India
 
-## Current major project: operator-assisted ANPR
+**Reads number plates, finds potholes and counts parking bays, and sends doubtful results to a person instead of guessing.**
 
-The current problem statement is to locate number plates in permitted vehicle
-images, read candidate text, check a supported plate format, test multiple
-images, and explain blur/angle failures and parking/toll applications. RoadSense
-implements vehicle plate detection, OCR, supported Indian-format checks and
-human review. It includes enlarged plate crops,
-advisory blur/illumination/tilt cues, annotated PNG export and a JSON review report.
-The ANPR screen is available in the existing local dashboard.
+[![CI](https://github.com/aniket889999/RoadSense-India-/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aniket889999/RoadSense-India-/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-1d4ed8)
+![FastAPI](https://img.shields.io/badge/FastAPI-backend-15803d)
+![Next.js 14](https://img.shields.io/badge/Next.js-14-111827)
+![YOLOv8](https://img.shields.io/badge/YOLOv8-detection-6d28d9)
 
-The trained YOLOv8n plate detector is paired with pretrained RapidOCR PP-OCRv4;
-a locally adapted EasyOCR recognizer is preserved as a comparison. ANPR schema
-1.3 exposes explicit cleanup as separate reviewed `candidate_text` (raw and
-normalized OCR evidence unchanged), an `IN_PLATE_V2` format check with state/UT
-codes, BH series and look-alike hints, and the issuing state/RTO office decoded
-from a pinned public directory (no owner or vehicle data).
+![Pothole suggestions circled on a road video, marked for human review](docs/images/road-replay.gif)
 
-On the same **71 validation images / 94 plates**, the applied candidate policy
-has **58/94 (61.7%) exact agreement, 18.38% CER, and 21 fixed / 0 broken reads**.
-The original normalized-text baseline remains 37/94 (39.36%) and 24.07% CER.
-The policy was derived from these validation failures, so this is an optimistic
-validation agreement with `publisher_mixed` labels, mainly trucks, **not an
-independent accuracy estimate**. Cleaned candidates are never auto-accepted.
-By default every RapidOCR reading requires human review; the opt-in
-`--auto-accept` policy accepted 33/94 validation plates with 0 wrong (95% upper
-bound ≈ 8.7%) and routed the rest to review. The ANPR held-out test is pending.
-Sources: [candidate cleanup](docs/anpr/text_cleanup_policy_results.md),
-[acceptance policy](docs/anpr/acceptance_policy_results.md).
+A final-year B.Tech project that runs on one computer. Demo footage is stock video and a synthetic
+number plate.
 
-**Full write-up for the jury: [ANPR final report](docs/anpr/final_report.md).**
+[Problem](#the-problem) · [Demo videos](#demo-videos) · [Results](#results) · [Engineering](#problems-found-and-fixed) · [Architecture](#architecture) · [Workflows](#workflows) · [Run it](#run-it-yourself) · [Limits](#limits)
 
-With the existing ANPR dependencies and staged, hash-pinned local model assets:
+## The problem
 
-```bash
-.venv/bin/python scripts/anpr_preflight.py   # read-only readiness check; exit 1 on any FAIL
-.venv/bin/python scripts/serve_anpr_local.py
-```
+A plate reader that gets one character wrong can send a fine to the wrong person. A parking counter
+that cannot see a bay, because a bus is in front of it, may call the bay empty. A pothole detector
+misses things.
 
-`requirements-anpr.txt` records the package versions of the working environment
-used for the reported results; it is compared by the preflight, not installed over
-the existing `.venv`.
+RoadSense is built around that. Every machine result comes with its evidence, and anything uncertain
+stays marked for a person. Automatic acceptance of plate readings is off by default.
 
-Start the dashboard from `apps/web` with `npm run start` after `npm run build`,
-then select **ANPR Inspection**. Use `--engine easyocr` for the adapted EasyOCR
-comparison. Models and sample images are not included in Git.
+## Demo videos
 
-See the [demonstration and jury guide](docs/anpr/demo_and_jury_guide.md),
-[model card](docs/anpr/model_card.md), [data card](docs/anpr/data_card.md),
-[privacy and retention card](docs/anpr/privacy_and_retention.md),
-[model comparison and asset details](docs/anpr/ocr_model_comparison_results.md),
-and [detector training results](docs/anpr/witvix_detector_baseline_results.md).
-
-## Module workflows and demo videos
-
-[docs/WORKFLOWS.md](docs/WORKFLOWS.md) walks through each module step by step, with what was
-tested, the input used and the limits. One screen recording per workflow is packaged as
-`roadsense-workflow-videos.zip`, which is shared separately and not stored in Git.
-
-## Current status and stack
-
-**Implemented** means a local prototype code path exists; it does not establish
-field accuracy, deployment security or operational certification. **Partial**
-identifies a boundary/schema/configuration without its full proposed workflow.
-
-| Capability | Status | Current boundary |
+| Workflow | What it shows | Video |
 | --- | --- | --- |
-| Still-image ANPR and reviewed cleanup | Implemented | Trained plate detector, pretrained RapidOCR, preserved raw text, candidate/format review and explicit PNG/JSON exports |
-| Earlier dashcam and parking workflows | Implemented | Recorded-video review, session-local tracking, verified ROI layouts, camera-stability gate and operator-facing capacity policy; local research evidence |
-| Browser camera preview | Implemented | `getUserMedia` preview; server WebRTC inference is **Not implemented** |
-| Interactive MapLibre map / GPS extraction | Not implemented | Current map component shows telemetry presence/absence; a dependency and coordinate fields are not a rendered map or an NMEA parser |
-| Persistence | Partial | Async SQLAlchemy/Alembic; SQLite is the default, PostgreSQL can be configured; Compose supplies a PostGIS-capable DB image |
-| PostGIS spatial columns/queries | Not implemented | Current geometry is JSON/scalar fields, without spatial query use |
-| ANPR-to-parking-bay association, registration lookup, toll/barrier control | Not implemented | Separate inspection modules; no identity linkage or automatic actuation |
+| Plate recognition | Photo → plate found → text read → format check → export | [Watch](docs/videos/1-plate-recognition.mp4) |
+| Road inspection | Video → pothole suggestions → annotated replay → confirm or reject | [Watch](docs/videos/2-road-inspection.mp4) |
+| Drive sessions | Rerun, cancel, download the reviewed report, delete | [Watch](docs/videos/3-drive-sessions.mp4) |
+| GPS map | Attach a GPS log → events placed on the map → GeoJSON export | [Watch](docs/videos/4-gps-map.mp4) |
+| Parking | Outline bays → verify layout → check camera is still → count | [Watch](docs/videos/5-parking.mp4) |
+| Live camera | Analyse camera frames locally (simulated camera in the demo) | [Watch](docs/videos/6-live-camera.mp4) |
 
-The stack is Python 3.12, OpenCV/NumPy, PyTorch/Ultralytics, RapidOCR/ONNX Runtime
-(CPU OCR), EasyOCR, FastAPI/Pydantic, SQLAlchemy/Alembic, and Next.js 14.2.18 with
-React, TypeScript and Tailwind. Earlier video paths use FFmpeg/ffprobe and
-ByteTrack. The local ANPR launcher selects the detector device explicitly;
-the recorded detector run uses Apple MPS. See the source-linked
-[architecture status matrix](docs/architecture/system_overview.md#current-status)
-for the difference between implemented paths and research targets.
+Captions were added while recording. The GPS track in the map video is invented and labelled so.
 
-## Earlier platform milestones
+## Screens
 
-The following sequence preserves the project's road/dashcam/parking history.
-ANPR is now the main academic deliverable, using the existing inspection platform.
+| ![A plate read and marked as needing review](docs/images/plate-reading.png) | ![Pothole suggestions with confirm, reject and revisit](docs/images/road-review.png) |
+| --- | --- |
+| ![Road events placed along a GPS track](docs/images/gps-map.png) | ![Parking bays marked full, empty or blocked](docs/images/parking-count.png) |
 
-1. **Step 1:** Establish basic repository layout, CI configs, and foundational structures.
-2. **Step 2:** Implement manual video analysis using Streamlit (preserved research interface).
-3. **Step 3 & 4:** Custom Pothole Model. Fine-tune a custom YOLOv8n pothole detector on leak-aware RDD2022 India dataset and evaluate on a held-out test split. *(Status: Offline baseline training and evaluation complete; see [Frozen Baseline Results](docs/frozen_baseline_results.md))*.
-4. **Step 5 (Experimental):** Offer local, hash-pinned model suggestions without changing the manual reporting workflow.
-5. **Step 6 (Drive Review):** Replay a bounded window of uploaded dashcam footage with green circles around raw model suggestions. *(Recorded-video review only; not a live driver-alert system.)*
-6. **Step 7 (Local Curation):** Export explicitly human-confirmed sampled frames into a separate, local-only curation pool for a future experiment. *(It does not train or change the frozen baseline.)*
-7. **Step 8 (Operations Command Center):** Next.js frontend, FastAPI async backend, relational persistence and application audit records. PostGIS spatial use remains a target, not delivered functionality.
-8. **Step 9 (Media Intelligence Pipeline):** OpenCV bounded streaming, FFprobe container verification, ByteTrack multi-object tracking, and FFmpeg H.264 web encoding.
+## Results
 
-## Earlier road and site-operations problem statement
+| What was measured | Result |
+| --- | --- |
+| Plate reading, full pipeline, 94 validation plates | 58 read exactly after cleanup (37 before) |
+| Character error rate on the same plates | 18.4% after cleanup (24.1% before) |
+| Two-line plates, 63 validation crops, optional row split | 39 read exactly against 33, both after cleanup |
+| Pothole suggestions, Grid mode, validation set | Recall 48.0%, precision 43.7% |
+| Automated tests | 688 passed on macOS; CI runs the suite on Linux |
 
-The earlier RoadSense prototype ingests recorded dashcam video, tracks pothole
-candidates across frames, groups them into reviewable Road Events and supports
-human review. Parking phases add verified layouts, guarded occupancy jobs and
-human-reviewed hazard/capacity evidence. These form the surrounding platform;
-they do not automatically associate ANPR readings with road events or bays.
+Read these with care:
 
-## Target User
+- The plate cleanup rules were designed from failures on these same validation images, so 58 of 94
+  is optimistic. The data is mostly trucks. The held-out test has **not** been run.
+- The two-line figures use hand-drawn plate boxes, not the detector, and the split is off by default.
+- Parking accuracy has **not** been measured.
 
-The ANPR deliverable serves a local reviewer and academic demonstration. Earlier
-platform personas include road inspectors, campus facilities teams and fleet
-auditors; deployment benefits for those organizations are not established results.
+Details: [final ANPR report](docs/anpr/final_report.md), [cleanup results](docs/anpr/text_cleanup_policy_results.md),
+[pothole baseline](docs/frozen_baseline_results.md).
 
-## Earlier recorded-video media pipeline
+## Problems found and fixed
 
-```text
-Dashcam Video (.mp4)
-  → FFprobe Secure Media Intake (codec, rotation, duration, fps validation)
-  → Memory-Bounded OpenCV Frame Streaming
-  → Provenance-Verified Frozen YOLOv8n (explicit configured device)
-  → ByteTrack Multi-Object Tracking (Session-local Track IDs & Kalman Gating)
-  → Road Event Fusion Engine (Deduplicated candidate events)
-  → FFmpeg H.264/yuv420p Faststart Browser-Ready Video Encoding
-  → Human Inspection Workbench (Confirm / Reject / Revisit decisions)
-  → Auditable Field Inspection Dossier (.zip / .csv / .json)
+| What was wrong | Fix |
+| --- | --- |
+| The model loader locked itself, so road processing could hang for ever | Lock corrected, with a test |
+| A passing car hid two parked cars and their bays were reported empty | A hidden bay is now "occluded", never counted as free |
+| A stability check on one video could approve counting on a different one | Results are tied to the exact clip, layout and camera |
+| Parking code worked on one laptop only, because an installed library had been edited by hand | Code uses the published library; CI catches it |
+| Two database tests were migrating the application's own database | Tests use temporary databases and refuse any other |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    browser["Web app · Next.js"]
+    subgraph api["API · FastAPI, localhost only"]
+        anpr["Plate pipeline<br/>YOLOv8 + RapidOCR"]
+        road["Road pipeline<br/>YOLOv8 + ByteTrack + FFmpeg"]
+        park["Parking pipeline<br/>stability gate + occupancy"]
+        geo["GPS placement"]
+    end
+    db[("SQLite<br/>sessions, events, reviews, layouts")]
+    files[("Local files<br/>videos, evidence")]
+    person(("Reviewer"))
+
+    browser --> anpr
+    browser --> road
+    browser --> park
+    browser --> geo
+    road --> db
+    park --> db
+    geo --> db
+    road --> files
+    anpr -->|"reading + reasons"| person
+    road -->|"suggestions + crops"| person
+    park -->|"bay states"| person
 ```
 
-## Current Development Status
+Plate photos and readings are not stored by the server; exports are saved only when you download them.
 
-- **Operations Dashboard (`apps/web`)**: ANPR inspection, recorded-video/canvas review, ByteTrack labels and parking views; the spatial view is a placeholder, not an interactive map.
-- **FastAPI Backend (`services/api`)**: Async API, configurable relational persistence, WebSocket job progress and media artifacts. A progress WebSocket is not a live camera inference transport.
-- **Media Intelligence Pipeline (`src/media/`, `src/tracking/`)**: FFprobe validation, OpenCV streaming memory bounding, ByteTrack adapter, and FFmpeg libx264 encoding.
-- **Earlier pothole ML baseline — limited performance**: Single-class YOLOv8n trained on MPS and evaluated once on its held-out split: Precision 35.54%, Recall 31.45%, mAP@50 29.26%, mAP@50–95 10.84%. This is a weak research baseline with contiguous-sequence proxy and generalization limits; it does not support reliable driver alerts. This completed pothole evaluation is separate from the still-pending ANPR test evaluation. [Frozen Baseline Results](docs/frozen_baseline_results.md).
+## Workflows
 
-## Historical clean-environment setup
+### Plate recognition
 
-Use the existing-environment ANPR preflight/launcher above for the current demo.
-The commands below preserve the original platform setup sequence. They are not
-a verified fresh ANPR installation recipe and must not be run over the working
-`.venv` to repair it. Models/OCR assets require separate permitted provisioning;
-no automatic weight download or environment replacement is part of the demo.
+```mermaid
+flowchart LR
+    a["Vehicle photo"] --> b["Find plate"] --> c["Read text<br/>raw kept"] --> d["Clean and check<br/>format, state code"] --> e{"Opt-in policy<br/>enabled and passed?"}
+    e -->|No, the default| f["Needs review"]
+    e -->|Yes| g["Accepted"]
+```
 
-### 1. Python Virtual Environment
+### Road inspection
+
+```mermaid
+flowchart LR
+    a["Video"] --> b["Detect on frames"] --> c["Track and group<br/>into events"] --> d["Annotated replay<br/>and crops"] --> e{"Person"}
+    e --> f["Confirm"]
+    e --> g["Reject"]
+    e --> h["Revisit"]
+```
+
+### Parking
+
+```mermaid
+flowchart LR
+    a["Reference frame"] --> b["Draw bays"] --> c["A person verifies<br/>the layout"] --> d{"Camera still<br/>on this clip?"}
+    d -->|No| x["Blocked"]
+    d -->|Yes| e["Count bays"] --> f["Full · Empty · Occluded · Unknown"] --> g["Estimate; empty bays need<br/>a pavement inspection"]
+```
+
+Step-by-step notes and what each test used: [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
+
+## Tech stack
+
+| Area | Used |
+| --- | --- |
+| Machine learning | PyTorch, Ultralytics YOLOv8, RapidOCR (PP-OCRv4) on ONNX Runtime, EasyOCR for comparison |
+| Video | OpenCV, FFmpeg, ByteTrack |
+| Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic, SQLite |
+| Frontend | Next.js 14, React, TypeScript, Tailwind CSS, MapLibre |
+| Quality | pytest, TypeScript checks, GitHub Actions |
+
+Trained here: the plate detector and the pothole detector. Used pretrained: the text reader and the
+vehicle detector. A locally adapted EasyOCR reader is kept for comparison. A PaddleOCR fine-tuning run is prepared but has not been run.
+
+## Run it yourself
+
+Model weights and datasets are **not in Git**. Without them the screens load, but detection does not
+run. A fresh clone with new model files has not been tested.
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-pip install -r services/api/requirements.txt
+pip install -r requirements-anpr.txt -r requirements.txt -r services/api/requirements.txt
+uvicorn services.api.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. Start FastAPI Backend Service
-
-```bash
-.venv/bin/uvicorn services.api.app.main:app --host 127.0.0.1 --port 8000
-```
-
-### 3. Start Next.js Operations Dashboard
+In a second terminal:
 
 ```bash
 cd apps/web
 npm install
 npm run dev
 ```
-Open [http://localhost:3000](http://localhost:3000) to access the Command Center.
 
-## Important Scope & Operational Limits
+Open <http://localhost:3000>. FFmpeg must be installed. Set `ROADSENSE_API_KEY` to require an access
+key. Tests:
 
-- **AI Suggestions Are Not Confirmed Potholes**: Every detection is labeled `AI SUGGESTION — NOT HUMAN VERIFIED` until signed off by a human inspector.
-- **Geolocation boundary**: Optional telemetry fields and an absence/presence view exist. Automated NMEA extraction, route rendering and verified pothole geolocation are not implemented; no coordinates should be inferred from video alone.
-- **No Volumetric Depth or Hazard Risk**: Monocular dashcam video cannot measure 3D pothole depth. RoadSense never claims pothole depth, axle risk, or automated repair priority.
-- **Not an ADAS / Collision Alert System**: The application is an offline/local review workbench, not a certified real-time driver alert or collision avoidance tool.
-- **Local inference boundary**: Inspected ANPR/media paths use local assets, and the provided ANPR launcher binds to loopback. This is not an end-to-end audit of browser, dependency, IDE or host network behavior. See the [privacy card](docs/anpr/privacy_and_retention.md) for storage/export limits.
+```bash
+python -m pytest -q -o asyncio_mode=auto tests/ services/api/tests/
+```
+
+## Project structure
+
+```text
+apps/web/        web app
+services/api/    API, database, migrations
+src/             anpr, parking, tracking, media and ml logic
+configs/         pinned inference, training and parking settings
+scripts/         training, evaluation and preparation tools
+tests/           tests
+docs/            reports, protocols, workflows, demo media
+```
+
+## Documentation
+
+[Workflows](docs/WORKFLOWS.md) · [ANPR final report](docs/anpr/final_report.md) ·
+[Model card](docs/anpr/model_card.md) · [Data card](docs/anpr/data_card.md) ·
+[Privacy and retention](docs/anpr/privacy_and_retention.md) ·
+[Evaluation protocol](docs/anpr/evaluation_protocol.md) · [Rebuild plan](docs/rebuild/00_REBUILD_PLAN.md) ·
+[Project history](docs/PROJECT_HISTORY.md)
+
+## Limits
+
+- **Potholes are missed.** More than half of labelled potholes in the validation set are not found.
+- **Parking needs a fixed, ground-level camera.** On an overhead view the vehicle detector found
+  4 of roughly 500 cars.
+- **Counts are estimates from recorded clips,** never live availability.
+- **No vehicle owner lookup, fines or barrier control.**
+- **Localhost only.** The optional access key is one shared secret, not user accounts.
+- **The map needs the internet** for OpenStreetMap tiles; video and data stay on the computer.
+
+## Author
+
+[Aniket Panchal](https://github.com/aniket889999), B.Tech CSE, MIT Art, Design and Technology
+University, Pune. Built with AI coding assistants (Claude Code and Codex).

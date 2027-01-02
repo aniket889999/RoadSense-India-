@@ -54,7 +54,7 @@ export interface PlateFormatAssessment {
 }
 
 /** Explicit removal steps that derive `candidate_text` from `normalized_text`. */
-export type TextCleanup = 'PUNCTUATION_REMOVED' | 'LEADING_EMBLEM_REMOVED';
+export type TextCleanup = 'PUNCTUATION_REMOVED' | 'LEADING_EMBLEM_REMOVED' | 'EMBEDDED_EMBLEM_REMOVED';
 
 export type QualityFlag = 'SMALL_CROP' | 'LOW_SHARPNESS' | 'DARK_CROP' | 'CLIPPED_HIGHLIGHTS' | 'TILT_OBSERVED';
 
@@ -171,4 +171,5 @@ export const PLATE_PATTERN_LABELS: Record<'STATE_SERIES' | 'BH_SERIES', string> 
 export const TEXT_CLEANUP_LABELS: Record<TextCleanup, string> = {
   PUNCTUATION_REMOVED: 'Dot-like marks removed (. , : · • °)',
   LEADING_EMBLEM_REMOVED: 'Leading IND country code removed',
+  EMBEDDED_EMBLEM_REMOVED: 'IND country code removed from the text',
 };

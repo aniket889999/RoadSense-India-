@@ -7168,7 +7168,8 @@
         "type": "string",
         "enum": [
           "PUNCTUATION_REMOVED",
-          "LEADING_EMBLEM_REMOVED"
+          "LEADING_EMBLEM_REMOVED",
+          "EMBEDDED_EMBLEM_REMOVED"
         ],
         "title": "TextCleanup",
         "description": "Explicit, recorded edits that derive ``candidate_text`` from ``normalized_text``."

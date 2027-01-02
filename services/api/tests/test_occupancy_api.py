@@ -189,7 +189,7 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client, session_factory
     assert gate_resp.json()["operational_gate"] == "ALLOWED"
 
     # 3. Submit Parking Occupancy Job -> HTTP 202 Accepted
-    occ_vid = _create_synthetic_video_bytes(stationary=True, frames=10)
+    occ_vid = stat_vid  # K1: only the assessed clip can produce parking evidence
     occ_resp = await client.post(
         f"/api/v1/cameras/{camera_id}/occupancy/jobs",
         files={"file": ("parking_stream.mp4", occ_vid, "video/mp4")},

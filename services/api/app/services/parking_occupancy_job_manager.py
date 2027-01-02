@@ -30,6 +30,7 @@ from services.api.app.models.entities import (
     ParkingOccupancyJob,
 )
 from src.parking.contracts import LayoutRevisionStatus, OperationalGate, StabilityDecision, evaluate_operational_gate
+from src.parking.evidence_policy import AssessmentEvidence, CameraState, check_clip
 from src.parking.occupancy_config import ParkingOccupancyConfig, load_parking_occupancy_config
 from src.parking.occupancy_contracts import (
     FrameOccupancyResult,
@@ -49,6 +50,14 @@ TERMINAL_STATES = ("COMPLETE", "FAILED", "CANCELLED", "BLOCKED_BY_STABILITY_GATE
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class ParkingOccupancyJobManager:
@@ -89,6 +98,45 @@ class ParkingOccupancyJobManager:
         if self._semaphore is None or (hasattr(self._semaphore, "_loop") and getattr(self._semaphore, "_loop", None) not in (None, loop)):
             self._semaphore = asyncio.Semaphore(self._max_concurrency)
         return self._semaphore
+
+    async def _clip_evidence_reasons(self, camera_id: str, assessment_id: Optional[str], clip_sha256: str) -> List[str]:
+        """Why the reserved assessment may not authorize these exact bytes right now (K1). Empty if it may."""
+        config = load_stability_config()
+        async with self._get_db_session() as db:
+            camera = (await db.execute(select(Camera).where(Camera.id == camera_id))).scalar_one_or_none()
+            layout = (await db.execute(
+                select(ParkingLayoutRevision)
+                .where(ParkingLayoutRevision.camera_id == camera_id)
+                .where(ParkingLayoutRevision.status == LayoutRevisionStatus.VERIFIED.value)
+            )).scalar_one_or_none()
+            latest = (await db.execute(
+                select(CameraStabilityAssessment)
+                .where(CameraStabilityAssessment.camera_id == camera_id)
+                .where(CameraStabilityAssessment.status == "COMPLETE")
+                .order_by(desc(CameraStabilityAssessment.created_at))
+            )).scalars().first()
+        if latest is None or latest.id != assessment_id:
+            return ["GATE_PROVENANCE_MUTATION: the reserved stability assessment is no longer the latest"]
+        decision = check_clip(
+            CameraState(
+                camera_id,
+                camera.reference_image_sha256 if camera else None,
+                layout.id if layout else None,
+                layout.canonical_sha256 if layout else None,
+                config.config_sha256,
+            ),
+            AssessmentEvidence(
+                latest.id, latest.camera_id, latest.status, latest.aggregate_decision, latest.operational_gate,
+                latest.created_at, latest.video_sha256, latest.reference_image_sha256,
+                latest.layout_revision_id, latest.layout_canonical_sha256, latest.config_sha256,
+            ),
+            clip_sha256,
+            _utc_now(),
+            config.thresholds.max_assessment_age_seconds,
+        )
+        fields = decision.missing_fields + decision.future_fields
+        detail = f" ({', '.join(fields)})" if fields else ""
+        return [f"{code}: evidence does not authorize this clip{detail}" for code in decision.reason_codes]
 
     def submit_occupancy_job(
         self,
@@ -500,6 +548,18 @@ class ParkingOccupancyJobManager:
                     await self._persist_cancellation(job_id, video_path)
                     return
 
+                # K1: the assessment must be for exactly this clip, before any model is built
+                try:
+                    clip_reasons = await self._clip_evidence_reasons(camera_id, reserved_assessment_id, input_video_sha)
+                except Exception as e:
+                    logger.error(f"Error checking clip evidence for job {job_id}: {e}")
+                    await self._persist_failure(job_id, "PROVENANCE_REVALIDATION_ERROR", str(e), video_path)
+                    return
+                if clip_reasons:
+                    logger.warning(f"Occupancy job {job_id} BLOCKED: {clip_reasons}")
+                    await self._persist_blocked_by_gate(job_id, clip_reasons, video_path)
+                    return
+
                 # Thread-safe async progress updater
                 async def _update_db_progress(pct: float, msg: str, stage_status: Optional[str] = None) -> None:
                     try:
@@ -559,6 +619,20 @@ class ParkingOccupancyJobManager:
                     if bundle.get("staging_dir") and Path(bundle["staging_dir"]).exists():
                         shutil.rmtree(Path(bundle["staging_dir"]), ignore_errors=True)
                     await self._persist_cancellation(job_id, video_path)
+                    return
+
+                # K1 again before publishing: evidence may have been invalidated while processing
+                try:
+                    late_reasons = await self._clip_evidence_reasons(camera_id, reserved_assessment_id, input_video_sha)
+                    if _file_sha256(video_path) != input_video_sha:
+                        late_reasons.append("K1_VIDEO_MISMATCH: the uploaded clip changed during processing")
+                except Exception as e:
+                    late_reasons = [f"PROVENANCE_REVALIDATION_ERROR: {e}"]
+                if late_reasons:
+                    if bundle.get("staging_dir"):
+                        shutil.rmtree(Path(bundle["staging_dir"]), ignore_errors=True)
+                    logger.warning(f"Occupancy job {job_id} BLOCKED before publication: {late_reasons}")
+                    await self._persist_blocked_by_gate(job_id, late_reasons, video_path)
                     return
 
                 # 6. Transactional Publication State Machine:

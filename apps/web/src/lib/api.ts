@@ -101,10 +101,11 @@ export async function triggerProcessing(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      confidence_threshold: params.confidence_threshold ?? 0.25,
+      confidence_threshold: params.confidence_threshold ?? 0.10,
+      detailed: (params.confidence_threshold ?? 0.10) <= 0.10,
       iou_threshold: params.iou_threshold ?? 0.45,
-      sampling_fps: params.sampling_fps ?? 5.0,
-      max_frames: params.max_frames ?? 150,
+      sampling_fps: params.sampling_fps ?? 30,
+      max_frames: params.max_frames ?? 900,
       window_start_seconds: params.window_start_seconds ?? 0.0,
       window_duration_seconds: params.window_duration_seconds ?? 30.0,
       apply_privacy_mask: params.apply_privacy_mask ?? false,
@@ -267,7 +268,7 @@ export function getEvidenceUrl(sessionId: string, eventId: string) {
 export async function reprocessDrive(sessionId: string, confidence: number): Promise<string> {
   const res = await fetch(`${API_BASE}/api/v1/sessions/${sessionId}/rerun`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({confidence_threshold: confidence}),
+    body: JSON.stringify({confidence_threshold: confidence, detailed: confidence <= 0.10, sampling_fps: 30, max_frames: 900}),
   });
   if (!res.ok) throw new Error(await errorDetail(res, 'Failed to start a new inspection.'));
   return (await res.json()).session_id;

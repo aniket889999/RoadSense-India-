@@ -6396,6 +6396,11 @@
       },
       "SessionProcessRequest": {
         "properties": {
+          "detailed": {
+            "type": "boolean",
+            "title": "Detailed",
+            "default": false
+          },
           "confidence_threshold": {
             "type": "number",
             "maximum": 1.0,

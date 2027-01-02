@@ -99,6 +99,11 @@ export interface DriveSession {
     tracker_sha256?: string;
     sample_times?: number[];
     replay_fps?: number;
+    overlay_version?: number;
+    marked_frames?: number;
+    motion_frames?: number;
+    motion_max_seconds?: number;
+    views?: string[];
     git_sha: string;
     device: string;
     confidence_threshold: number;

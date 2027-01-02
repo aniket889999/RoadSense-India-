@@ -17,9 +17,9 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Advanced inference tuning controls
-  const [confidenceThreshold, setConfidenceThreshold] = useState(0.25);
-  const [samplingFps, setSamplingFps] = useState(5.0);
-  const [maxFrames, setMaxFrames] = useState(150);
+  const [confidenceThreshold, setConfidenceThreshold] = useState(0.10);
+  const [samplingFps, setSamplingFps] = useState(30.0);
+  const [maxFrames, setMaxFrames] = useState(900);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   if (!isOpen) return null;
@@ -145,13 +145,15 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
 
         <div className="rounded-xl bg-command-elevated p-3 space-y-2 text-xs">
           <div className="flex gap-2">
-            {[[0.25,'Standard'], [0.10,'Sensitive']].map(([score, label]) =>
+            {[[0.25,'Standard'], [0.10,'Detailed']].map(([score, label]) =>
               <button type="button" key={label} onClick={() => setConfidenceThreshold(Number(score))}
                 className={`rounded-full px-3 py-2 font-medium ${score === confidenceThreshold ? 'bg-brand text-white' : 'bg-white text-command-muted'}`}>
                 {label} · {Number(score).toFixed(2)}
               </button>)}
           </div>
-          <p>Inspect up to {Math.min(30, maxFrames / samplingFps).toFixed(1)} seconds from the start. Sensitive mode can show more false positives.</p>
+          <p>Inspect up to {Math.min(30, maxFrames / samplingFps).toFixed(1)} seconds from the start. {confidenceThreshold <= 0.10
+            ? "Detailed uses three YOLO views per frame. It takes longer and can highlight puddles or shadows."
+            : "Standard uses one YOLO view per frame."}</p>
         </div>
         <div className="border-t border-command-border pt-3">
           <button
@@ -186,7 +188,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
               <input
                 type="range"
                 min="1.0"
-                max="15.0"
+                max="30.0"
                 step="1.0"
                 value={samplingFps}
                 onChange={(e) => setSamplingFps(parseFloat(e.target.value))}
@@ -200,7 +202,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
               <input
                 type="range"
                 min="30"
-                max="300"
+                max="900"
                 step="30"
                 value={maxFrames}
                 onChange={(e) => setMaxFrames(parseInt(e.target.value))}

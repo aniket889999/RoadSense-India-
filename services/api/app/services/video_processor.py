@@ -23,9 +23,10 @@ from services.api.app.services.event_fusion import DetectionCandidate, cluster_d
 from services.api.app.services.live_manager import ws_manager
 from services.api.app.services.model_loader import get_verified_model
 from src.media.frame_pipeline import (
-    FrameProcessingOptions, extract_evidence_crop, render_detection_overlays, stream_video_frames,
+    FrameProcessingOptions, extract_evidence_crop, stream_video_frames,
 )
 from src.media.inspector import inspect_media_file
+from src.media.road_markers import ReplayMarkers, detect_road_boxes
 from src.parking.video_annotator import FFmpegStreamEncoder
 from src.tracking.bytetrack_adapter import ByteTrackAdapter, load_bytetrack_config
 
@@ -59,20 +60,11 @@ async def notify(sid, stage, message, **fields):
 
 def _sample(model, tracker, sid, sha, sample, request, folder, encoder):
     index, timestamp, frame = sample
-    result = model.predict(
-        source=frame.copy(), conf=request.confidence_threshold, iou=request.iou_threshold,
-        imgsz=640, device=settings.ROADSENSE_DEVICE, verbose=False,
-    )
-    if not result or result[0].boxes is None:
-        raise RuntimeError("Road detector returned no result object")
-    rows = []
-    for box in result[0].boxes:
-        x1, y1, x2, y2 = map(float, box.xyxy[0].tolist())
-        if x2 <= x1 or y2 <= y1:
-            continue
-        rows.append(dict(id=str(uuid.uuid4()), frame_index=index, timestamp_seconds=timestamp,
-                         class_id=int(box.cls[0].item()), confidence=float(box.conf[0].item()),
-                         x_min=x1, y_min=y1, x_max=x2, y_max=y2, track_id=None))
+    candidates = detect_road_boxes(model, frame, request.confidence_threshold,
+                                   request.iou_threshold, settings.ROADSENSE_DEVICE,
+                                   detailed=request.detailed)
+    rows = [dict(box, id=str(uuid.uuid4()), frame_index=index, timestamp_seconds=timestamp,
+                 track_id=None) for box in candidates]
     matches = tracker.update(frame_number=index, timestamp_seconds=timestamp, detections=rows,
                              session_id=sid, model_sha256=sha, frame_shape=frame.shape[:2])
     for match in matches:
@@ -88,9 +80,7 @@ def _sample(model, tracker, sid, sha, sample, request, folder, encoder):
         if not crop:
             raise RuntimeError("Cannot encode road-event evidence")
         (folder / (row["id"] + ".jpg")).write_bytes(crop)
-    annotated = render_detection_overlays(frame, rows, frame_index=index,
-        timestamp_seconds=timestamp, confidence_threshold=request.confidence_threshold)
-    encoder.write_frame(annotated)
+    encoder.add(index, timestamp, frame, rows)
     return rows
 
 
@@ -144,8 +134,9 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                             if encoder is None:
                                 height, width = sample[2].shape[:2]
                                 encoder = FFmpegStreamEncoder(folder / "annotated_replay.mp4", width, height, rate)
+                                replay = ReplayMarkers(encoder, request.confidence_threshold)
                             chunk = await asyncio.to_thread(_sample, model, tracker, sid, info.checkpoint_sha256,
-                                                           sample, request, folder, encoder)
+                                                           sample, request, folder, replay)
                             rows.extend(chunk)
                             frame_times.append(sample[1])
                             n = len(frame_times)
@@ -161,6 +152,7 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                         if not await transition(db, sid, ("detecting",), "encoding"):
                             return
                         await notify(sid, "encoding", "Checking replay and preparing evidence", percentage=95)
+                        await asyncio.to_thread(replay.finish)
                         digest, size = await asyncio.to_thread(_finish, encoder, folder, len(frame_times))
                     finally:
                         frames.close()
@@ -186,6 +178,11 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                         confidence_threshold=request.confidence_threshold, iou_threshold=request.iou_threshold,
                         privacy_masked=request.apply_privacy_mask, sample_times=frame_times, replay_fps=rate,
                         window_start_seconds=request.window_start_seconds, request=request.model_dump(),
+                        proposal_filter="wide_low_score_v1" if request.detailed else None,
+                        overlay_version=2, marked_frames=replay.visible_frames,
+                        motion_frames=replay.motion_frames, marker_counts=replay.display_counts,
+                        motion_max_seconds=replay.max_age,
+                        views=["square", "luminance", "mirror"] if request.detailed else ["native"],
                         tracked_count=sum(d["track_id"] is not None for d in rows), candidate_events=len(events))
                     # Cancellation and publication race on the same DB row. Only the
                     # winning transaction may make evidence available for download.

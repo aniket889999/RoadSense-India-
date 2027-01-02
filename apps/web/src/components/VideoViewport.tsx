@@ -70,6 +70,14 @@ export function VideoViewport({ session, detections, roadEvents, selectedEvent, 
           <span>{original ? 'Source video' : 'Sampled replay · no audio'}</span>
           <span>{duration.toFixed(1)} s</span>
         </div>
+        {!original && (info?.overlay_version === 2 ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-command-muted">
+            <span className="inline-flex items-center gap-1.5"><i aria-hidden className="h-3 w-3 rounded-full border-2 border-green-500" />Pothole candidate</span>
+            <span className="inline-flex items-center gap-1.5"><i aria-hidden className="h-3 w-4 border-2 border-amber-500" />Estimated bounds</span>
+            <span>{info.marked_frames} marked frames</span>
+            <span className="w-full">YOLO shows a model score. TRACKED follows image motion for up to {info.motion_max_seconds} s. Check each suggestion.</span>
+          </div>
+        ) : <p className="text-xs text-command-muted">Earlier replay. Select Detailed to create a new copy with circles and boxes.</p>)}
         <div className="relative mx-2 h-1.5 rounded-full bg-command-border">
           {roadEvents.map(ev => (
             <button aria-label={`Go to candidate at ${evidenceTime(ev).toFixed(2)} seconds`} key={ev.id}
@@ -78,7 +86,7 @@ export function VideoViewport({ session, detections, roadEvents, selectedEvent, 
               title={evidenceTime(ev).toFixed(2) + ' s'} onClick={() => { onSelectEvent(ev); seek(ev); }} />
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-h-32 overflow-y-auto">
           {roadEvents.map((ev,i) => <button key={ev.id} onClick={() => { onSelectEvent(ev); seek(ev); }}
             className={`border rounded-lg text-xs px-3 py-2 ${selectedEvent?.id === ev.id ? 'border-brand text-brand bg-brand-soft' : 'border-command-border'}`}>
             {i+1} · {evidenceTime(ev).toFixed(2)}s

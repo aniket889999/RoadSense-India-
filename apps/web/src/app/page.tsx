@@ -174,7 +174,7 @@ export default function OperationsDashboard() {
               </> : <>
                 <span className="text-command-muted">{activeSession.processing_state === 'complete' ? 'New runs keep earlier reviews' : activeSession.processing_state}</span>
                 <button className="ml-auto px-3 py-2 border border-command-border rounded-full bg-white" disabled={starting} onClick={() => startRun(.25)}>Run at 0.25</button>
-                <button className="px-3 py-2 bg-brand-soft text-brand rounded-full" disabled={starting} onClick={() => startRun(.10)}>Sensitive · 0.10</button>
+                <button className="px-3 py-2 bg-brand-soft text-brand rounded-full" disabled={starting} onClick={() => startRun(.10)}>Detailed · 0.10</button>
               </>}
             </div>
           )}

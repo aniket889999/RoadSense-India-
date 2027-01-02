@@ -26,7 +26,7 @@ export function LiveCameraView() {
         input.getContext('2d')!.drawImage(video,0,0,input.width,input.height);
         const jpeg = await new Promise<Blob | null>(resolve => input.toBlob(resolve,'image/jpeg',.85));
         if (!jpeg || cancel.signal.aborted) return;
-        const res = await fetch('/api/v1/live/frame', {method:'POST', headers:{'Content-Type':'image/jpeg'}, body:jpeg, signal:cancel.signal});
+        const res = await fetch('/api/v1/live/frame?threshold=0.10', {method:'POST', headers:{'Content-Type':'image/jpeg'}, body:jpeg, signal:cancel.signal});
         if (!res.ok) throw new Error(res.status === 409 ? 'Detector busy. Retrying…' : 'Frame analysis unavailable. Retrying…');
         const data = await res.json();
         if (cancel.signal.aborted) return;
@@ -35,7 +35,10 @@ export function LiveCameraView() {
         ctx.drawImage(input,0,0);
         ctx.lineWidth = 3; ctx.strokeStyle = '#22e582';
         for (const {box:[x1,y1,x2,y2]} of data.detections) {
-          ctx.beginPath(); ctx.arc((x1+x2)/2,(y1+y2)/2,Math.max(x2-x1,y2-y1)/2+4,0,Math.PI*2); ctx.stroke();
+          ctx.strokeStyle = '#36ff42';
+          ctx.beginPath(); ctx.arc((x1+x2)/2,(y1+y2)/2,Math.hypot(x2-x1,y2-y1)/2+6,0,Math.PI*2); ctx.stroke();
+          ctx.strokeStyle = '#ffcf19';
+          ctx.strokeRect(x1,y1,x2-x1,y2-y1);
         }
         setNotice(data.detections.length + ' unverified suggestions on the last frame');
       } catch (err) {
@@ -61,7 +64,7 @@ export function LiveCameraView() {
         {detect ? 'Stop analysis' : 'Inspect frames locally'}
       </button>}
     </div>
-    <p className="text-sm text-command-muted">Preview only until you start analysis. Sampled frames go to the local model. No recording or audio. Use while parked.</p>
+    <p className="text-sm text-command-muted">Preview only until you start analysis. Sensitive mode (0.10) checks sampled frames locally. Circles and boxes need review. No recording or audio. Use while parked.</p>
     <div className={detect ? 'grid md:grid-cols-2 gap-3' : ''}>
       <div className="relative bg-slate-950 rounded-2xl overflow-hidden">
         <video playsInline muted autoPlay ref={videoRef} className="aspect-video w-full object-contain max-h-[60vh]"/>

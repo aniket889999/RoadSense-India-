@@ -40,11 +40,11 @@ def _inspect_frame(payload: bytes, threshold: float):
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise HTTPException(400, "Cannot decode camera frame.") from exc
     model, info = get_verified_model()
-    result = model.predict(source=pixels, conf=threshold, iou=.45, imgsz=640,
-                           device=settings.ROADSENSE_DEVICE, verbose=False)[0]
+    from src.media.road_markers import detect_road_boxes
+    boxes = detect_road_boxes(model, pixels, threshold, .45, settings.ROADSENSE_DEVICE, detailed=True)
     return dict(width=pixels.shape[1], height=pixels.shape[0], model_sha256=info.checkpoint_sha256,
-                detections=[dict(box=box.xyxy[0].tolist(), score=float(box.conf[0].item()))
-                            for box in result.boxes])
+                detections=[dict(box=[b[k] for k in ("x_min", "y_min", "x_max", "y_max")],
+                                 score=b["confidence"]) for b in boxes])
 
 
 @router.post("/frame")

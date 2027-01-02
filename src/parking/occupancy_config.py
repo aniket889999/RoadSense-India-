@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import os
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -131,7 +132,11 @@ def load_parking_occupancy_config(config_path: Optional[Path | str] = None) -> P
     """
     if config_path is None:
         base_dir = Path(__file__).resolve().parent.parent.parent
-        config_path = base_dir / "configs" / "parking" / "parking_occupancy_v1.yaml"
+        view = os.environ.get("ROADSENSE_PARKING_VIEW", "ground").strip().lower()
+        names = {"ground": "parking_occupancy_v1.yaml", "overhead": "parking_occupancy_overhead_v1.yaml"}
+        if view not in names:
+            raise ValueError(f"ROADSENSE_PARKING_VIEW must be 'ground' or 'overhead', not {view!r}")
+        config_path = base_dir / "configs" / "parking" / names[view]
     else:
         config_path = Path(config_path)
 

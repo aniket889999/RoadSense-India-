@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple
 import cv2
@@ -88,6 +89,8 @@ class LocalVehicleDetector:
             )
 
         # Import ultralytics fail-closed only after all path and hash validations pass
+        # Ultralytics may otherwise pip-install a missing runtime on first use.
+        os.environ.setdefault("YOLO_AUTOINSTALL", "False")
         try:
             from ultralytics import YOLO
             self._model = YOLO(str(resolved_path))
@@ -115,6 +118,8 @@ class LocalVehicleDetector:
             iou=self.config.iou_threshold,
             classes=self.config.allowed_classes,
             device=self.config.device,
+            # The library default of 300 would silently drop vehicles on a large lot.
+            max_det=2000,
             verbose=False,
         )
 

@@ -518,22 +518,23 @@ async def test_repeated_cancellation_is_idempotent(db_session):
 
 
 def test_bytetrack_fps_and_incompatible_constructor_fail_closed(monkeypatch):
-    """Verify ParkingByteTracker passes validated runtime FPS and fails closed on incompatible constructor."""
+    """The adapter records video FPS. An incompatible tracker must still fail closed."""
     from src.parking.vehicle_tracker import ParkingByteTracker
 
-    # 1. Valid constructor receives validated runtime FPS
     tracker = ParkingByteTracker(fps=60)
     assert tracker.fps == 60
-    assert getattr(tracker._tracker, "frame_rate", None) == 60
+    tracker.reset()
+    assert tracker.fps == 60
 
-    # 2. Incompatible BYTETracker constructor (raising TypeError on frame_rate) fails closed with RuntimeError
     class IncompatibleBYTETracker:
         def __init__(self, args):
-            raise TypeError("BYTETracker.__init__() got an unexpected keyword argument 'frame_rate'")
+            raise TypeError("unsupported tracker arguments")
 
     monkeypatch.setattr("src.parking.vehicle_tracker.BYTETracker", IncompatibleBYTETracker)
-    with pytest.raises(RuntimeError, match="Incompatible BYTETracker constructor: 'frame_rate' parameter is required"):
+    with pytest.raises(RuntimeError, match="Incompatible BYTETracker constructor") as exc:
         ParkingByteTracker(fps=30)
+    assert isinstance(exc.value.__cause__, TypeError)
+    assert str(exc.value.__cause__) == "unsupported tracker arguments"
 
 
 @pytest.mark.anyio

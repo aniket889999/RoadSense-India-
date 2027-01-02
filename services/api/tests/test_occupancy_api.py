@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -112,7 +113,7 @@ async def test_occupancy_job_rejects_empty_file_and_missing_file(client):
 
 
 @pytest.mark.asyncio
-async def test_occupancy_job_lifecycle_when_gate_allowed(client):
+async def test_occupancy_job_lifecycle_when_gate_allowed(client, session_factory, monkeypatch):
     """
     Full positive workflow:
     1. Upload reference image & verify layout.
@@ -121,6 +122,23 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     4. Poll until COMPLETE.
     5. Download annotated video, manifest JSON, and timeline JSONL.
     """
+    from services.api.app.main import app
+    from services.api.app.routers.parking import get_parking_job_manager
+    from services.api.app.services.parking_occupancy_job_manager import ParkingOccupancyJobManager
+    from src.parking.occupancy_contracts import VehicleDetection
+    from src.parking.testing_support import DeterministicVehicleDetectorDouble
+
+    # Only substitute inference. Track the same vehicle in the mapped bay through the real worker.
+    car = VehicleDetection(
+        class_id=2, class_name="car", confidence=0.95,
+        bbox_xyxy=(80, 60, 240, 270), center_xy=(160, 165),
+    )
+    detector = DeterministicVehicleDetectorDouble({frame: [car] for frame in range(10)})
+    manager = ParkingOccupancyJobManager(
+        detector_factory=lambda: detector, db_session_factory=session_factory,
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_parking_job_manager, lambda: manager)
+
     # 1. Setup Camera & Layout
     s_resp = await client.post("/api/v1/sites", json={"name": "Complete Lifecycle Site"})
     site_id = s_resp.json()["id"]
@@ -195,7 +213,9 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     manifest = man_resp.json()
     assert manifest["job_id"] == job_id
     assert len(manifest["output_video_sha256"]) == 64
-    assert len(manifest["detector_checkpoint_sha256"]) == 64
+    assert manifest["detector_checkpoint_sha256"] == detector.checkpoint_sha256
+    assert manifest["software_versions"]["bytetrack_frame_rate"] == 30
+    assert manifest["final_occupied_count"] == 1
     assert manifest["total_bays_evaluated"] == 1
 
     # 6. Fetch Annotated Video Stream
@@ -207,6 +227,10 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     # 7. Fetch Timeline JSONL
     time_resp = await client.get(f"/api/v1/parking/jobs/{job_id}/timeline")
     assert time_resp.status_code == 200
+    transitions = [json.loads(row) for row in time_resp.text.splitlines()]
+    assert len(transitions) == manifest["total_state_transitions"]
+    assert transitions[-1]["operator_label"] == "Space-A1"
+    assert transitions[-1]["new_state"] == "OCCUPIED"
 
 
 @pytest.mark.asyncio

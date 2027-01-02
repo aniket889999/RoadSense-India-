@@ -133,7 +133,7 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client, session_factory
         class_id=2, class_name="car", confidence=0.95,
         bbox_xyxy=(80, 60, 240, 270), center_xy=(160, 165),
     )
-    detector = DeterministicVehicleDetectorDouble({frame: [car] for frame in range(10)})
+    detector = DeterministicVehicleDetectorDouble({frame: [car] for frame in range(15)})
     manager = ParkingOccupancyJobManager(
         detector_factory=lambda: detector, db_session_factory=session_factory,
     )

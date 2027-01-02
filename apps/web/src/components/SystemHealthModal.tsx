@@ -122,10 +122,10 @@ export function SystemHealthModal({ isOpen, onClose, health }: SystemHealthModal
               <Lock className="w-5 h-5 text-radar-bright shrink-0" />
               <div>
                 <div className="font-bold text-command-text">Privacy Posture</div>
-                <div className="text-[11px] text-command-muted">Zero external telemetry or cloud inference</div>
+                <div className="text-[11px] text-command-muted">No cloud inference or telemetry. Map tiles load from OpenStreetMap.</div>
               </div>
             </div>
-            <span className="text-radar-bright font-bold">100% Local</span>
+            <span className="text-radar-bright font-bold">Local inference</span>
           </div>
         </div>
 

@@ -12,6 +12,8 @@ from src.anpr.validation import assess_ocr_read, derive_candidate_text
     ("MH12AB1234", None, []),                                   # nothing to clean
     ("MH12.AB1234", "MH12AB1234", [TextCleanup.PUNCTUATION_REMOVED]),
     ("INDMH12AB1234", "MH12AB1234", [TextCleanup.LEADING_EMBLEM_REMOVED]),
+    ("MH12INDAB1234", "MH12AB1234", [TextCleanup.EMBEDDED_EMBLEM_REMOVED]),
+    ("MH12.INDAB1234", "MH12AB1234", [TextCleanup.PUNCTUATION_REMOVED, TextCleanup.EMBEDDED_EMBLEM_REMOVED]),
     ("IND.MH12AB1234", "MH12AB1234", [TextCleanup.PUNCTUATION_REMOVED, TextCleanup.LEADING_EMBLEM_REMOVED]),
     ("INDMH12AB12", None, []),                 # remainder unsupported -> emblem kept, nothing removed
     ("MH12AB1234IND", None, []),               # only a LEADING token is ever removed
@@ -93,3 +95,8 @@ def test_evaluation_scores_candidate_only_when_asked_and_rejects_tampered_candid
         evaluate_predictions(records, {"a": tampered}, text_source="candidate")
     with pytest.raises(EvaluationError):
         evaluate_predictions(records, cleaned, text_source="other")
+
+
+@pytest.mark.parametrize("text", ["MH12IND1234", "MH12INDAB12", "MHINDINDAB1234X"])
+def test_ind_stays_when_it_is_a_series_or_removal_gives_no_plate(text):
+    assert derive_candidate_text(text) == (None, [])

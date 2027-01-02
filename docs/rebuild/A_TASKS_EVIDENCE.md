@@ -58,7 +58,7 @@ raw-text comparison above overstates what cleanup would add. Cleaned exact reads
 | Validation two-line (63) | 33, 39 | 33, 39 |
 | Validation all (94) | 53, 58 | 53, 58 |
 
-The wider rule lost no read in either set and no reference contains "IND"; it is not in the app. With it on
+The wider rule lost no read in either set and no reference contains "IND"; it is now in the cleanup. With it on
 both sides the split still gains on train (38 gained, 20 lost, exact McNemar p=0.025) but not clearly on
 validation (9 and 4, p=0.27). Validation prompted this rule, so it is not an independent check.
 

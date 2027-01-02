@@ -75,6 +75,7 @@ export function VideoViewport({ session, detections, roadEvents, selectedEvent, 
             <span className="inline-flex items-center gap-1.5"><i aria-hidden className="h-3 w-3 rounded-full border-2 border-green-500" />Pothole candidate</span>
             <span className="inline-flex items-center gap-1.5"><i aria-hidden className="h-3 w-4 border-2 border-amber-500" />Estimated bounds</span>
             <span>{info.marked_frames} marked frames</span>
+            {info.grid && <span>Grid · 2 × 2 overlapping crops · review for false alarms</span>}
             <span className="w-full">YOLO shows a model score. TRACKED follows image motion for up to {info.motion_max_seconds} s. Check each suggestion.</span>
           </div>
         ) : <p className="text-xs text-command-muted">Earlier replay. Select Detailed to create a new copy with circles and boxes.</p>)}

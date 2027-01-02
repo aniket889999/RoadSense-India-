@@ -17,6 +17,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Advanced inference tuning controls
+  const [mode, setMode] = useState("Detailed");
   const [confidenceThreshold, setConfidenceThreshold] = useState(0.10);
   const [samplingFps, setSamplingFps] = useState(30.0);
   const [maxFrames, setMaxFrames] = useState(900);
@@ -57,6 +58,8 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
       // 2. Queue background inference
       await triggerProcessing(session.id, {
         confidence_threshold: confidenceThreshold,
+        detailed: mode !== "Standard",
+        grid: mode === "Grid",
         sampling_fps: samplingFps,
         max_frames: maxFrames,
       });
@@ -145,13 +148,15 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
 
         <div className="rounded-xl bg-command-elevated p-3 space-y-2 text-xs">
           <div className="flex gap-2">
-            {[[0.25,'Standard'], [0.10,'Detailed']].map(([score, label]) =>
-              <button type="button" key={label} onClick={() => setConfidenceThreshold(Number(score))}
-                className={`rounded-full px-3 py-2 font-medium ${score === confidenceThreshold ? 'bg-brand text-white' : 'bg-white text-command-muted'}`}>
-                {label} · {Number(score).toFixed(2)}
+            {[[0.25,'Standard'], [0.10,'Detailed'], [0.06,'Grid']].map(([score, label]) =>
+              <button type="button" key={label} aria-pressed={label === mode} onClick={() => {setMode(String(label)); setConfidenceThreshold(Number(score));}}
+                className={`rounded-full px-3 py-2 font-medium ${label === mode ? 'bg-brand text-white' : 'bg-white text-command-muted'}`}>
+                {label} · {(label === mode ? confidenceThreshold : Number(score)).toFixed(2)}
               </button>)}
           </div>
-          <p>Inspect up to {Math.min(30, maxFrames / samplingFps).toFixed(1)} seconds from the start. {confidenceThreshold <= 0.10
+          <p>Inspect up to {Math.min(30, maxFrames / samplingFps).toFixed(1)} seconds from the start. {mode === 'Grid'
+            ? "Grid adds four overlapping crops to three full views. It takes longer and can produce more false alarms."
+            : mode === 'Detailed'
             ? "Detailed uses three YOLO views per frame. It takes longer and can highlight puddles or shadows."
             : "Standard uses one YOLO view per frame."}</p>
         </div>
@@ -173,9 +178,9 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
               </div>
               <input
                 type="range"
-                min="0.10"
+                min="0.05"
                 max="0.80"
-                step="0.05"
+                step="0.01"
                 value={confidenceThreshold}
                 onChange={(e) => setConfidenceThreshold(parseFloat(e.target.value))}
                 className="w-full accent-radar-bright"

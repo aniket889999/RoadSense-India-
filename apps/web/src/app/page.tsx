@@ -114,13 +114,13 @@ export default function OperationsDashboard() {
     return () => window.clearInterval(poll);
   }, [activeTab, refreshSessions]);
 
-  async function startRun(confidence: number) {
+  async function startRun(confidence: number, grid = false) {
     if (!activeSession || starting) return;
     setStarting(true);
     try {
       const id = activeSession.processing_state === 'queued'
-        ? (await triggerProcessing(activeSession.id, {confidence_threshold: confidence})).session_id
-        : await reprocessDrive(activeSession.id, confidence);
+        ? (await triggerProcessing(activeSession.id, {confidence_threshold: confidence, grid})).session_id
+        : await reprocessDrive(activeSession.id, confidence, grid);
       inspect(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to process drive.');
@@ -175,6 +175,8 @@ export default function OperationsDashboard() {
                 <span className="text-command-muted">{activeSession.processing_state === 'complete' ? 'New runs keep earlier reviews' : activeSession.processing_state}</span>
                 <button className="ml-auto px-3 py-2 border border-command-border rounded-full bg-white" disabled={starting} onClick={() => startRun(.25)}>Run at 0.25</button>
                 <button className="px-3 py-2 bg-brand-soft text-brand rounded-full" disabled={starting} onClick={() => startRun(.10)}>Detailed · 0.10</button>
+                <button className="px-3 py-2 bg-brand text-white rounded-full" disabled={starting} onClick={() => startRun(.06, true)}
+                  title="Four overlapping tiles plus three full views. Slower, with more false alarms.">Grid · 0.06</button>
               </>}
             </div>
           )}

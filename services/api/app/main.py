@@ -12,7 +12,8 @@ from services.api.app.core.config import settings
 from services.api.app.core.logging import logger
 from services.api.app.db.base import Base
 from services.api.app.db.session import engine
-from services.api.app.routers import anpr, geo, health, live, parking, road_events, sessions
+from services.api.app.routers import anpr, auth, geo, health, live, parking, road_events, sessions
+from services.api.app.core.auth import AccessMiddleware
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -131,6 +132,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Optional access key (off unless ROADSENSE_API_KEY is set). Added first so CORS headers still wrap its 401s.
+app.add_middleware(AccessMiddleware, allowed_origins=settings.ROADSENSE_CORS_ORIGINS)
+
 # CORS Middleware (confined to local frontend origin)
 app.add_middleware(
     CORSMiddleware,
@@ -145,6 +149,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # Include Routers
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(sessions.router)
 app.include_router(road_events.router)
 app.include_router(live.router)

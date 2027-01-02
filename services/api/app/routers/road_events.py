@@ -24,7 +24,7 @@ async def review_road_event(
     request: RoadEventReviewRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Apply an inspector review decision (CONFIRM, REJECT, NEEDS_REVISIT, SPLIT, MERGE)."""
+    """Apply an inspector review decision (CONFIRM, REJECT, NEEDS_REVISIT)."""
     stmt = (
         select(RoadEvent)
         .where(RoadEvent.id == event_id)
@@ -43,10 +43,8 @@ async def review_road_event(
         new_status = "REJECTED"
     elif request.action == "NEEDS_REVISIT":
         new_status = "NEEDS_REVISIT"
-    elif request.action in {"SPLIT", "MERGE"}:
-        new_status = f"{request.action}ED"
     else:
-        new_status = request.action
+        raise HTTPException(status_code=422, detail="Unsupported review action")
 
     event.review_status = new_status
     event.reviewer_note = request.reviewer_note

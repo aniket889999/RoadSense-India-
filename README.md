@@ -52,6 +52,12 @@ See the [demonstration and jury guide](docs/anpr/demo_and_jury_guide.md),
 [model comparison and asset details](docs/anpr/ocr_model_comparison_results.md),
 and [detector training results](docs/anpr/witvix_detector_baseline_results.md).
 
+## Module workflows and demo videos
+
+[docs/WORKFLOWS.md](docs/WORKFLOWS.md) walks through each module step by step, with what was
+tested, the input used and the limits. One screen recording per workflow is packaged as
+`roadsense-workflow-videos.zip`, which is shared separately and not stored in Git.
+
 ## Current status and stack
 
 **Implemented** means a local prototype code path exists; it does not establish

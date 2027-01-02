@@ -8,6 +8,7 @@ import {
   LayoutValidationError,
   NormalizedPoint,
   ParkingLayoutRevision,
+  ParkingOccupancyJob,
   ParkingSpace,
   Site,
   SpaceType,
@@ -194,10 +195,25 @@ export function ParkingLayoutView() {
     }
   }, [selectedCameraId, loadCameraLayouts]);
 
+  const [clip, setClip] = useState<ParkingOccupancyJob | null>(null);
+  // A finished count changes the summary above, so reload it.
+  useEffect(() => {
+    setGuideRefreshKey((k) => k + 1);
+  }, [clip?.id, clip?.status]);
   const activeCamera = cameras.find((c) => c.id === selectedCameraId);
   const referenceImageUrl = activeCamera?.reference_image_path
     ? getCameraReferenceImageUrl(activeCamera.id)
     : null;
+
+  // Last-frame results belong to this specific camera, verified layout and reference.
+  const clipBays = activeRightTab === 'occupancy' && activeLayout?.status === 'VERIFIED'
+    && clip?.status === 'COMPLETE' && clip.gate_decision === 'ALLOWED'
+    && activeCamera && clip.camera_id === activeCamera.id && activeLayout.camera_id === clip.camera_id
+    && clip.layout_revision_id === activeLayout.id && clip.layout_canonical_sha256
+    && clip.layout_canonical_sha256 === activeLayout.canonical_sha256
+    && clip.reference_image_sha256 && clip.reference_image_sha256 === activeCamera.reference_image_sha256
+    && clip.reference_image_sha256 === activeLayout.reference_image_sha256
+    ? clip.bay_summary : null;
 
   // STEP 6.6: Editing is enabled ONLY for DRAFT revisions
   const isDraft = activeLayout ? activeLayout.status === 'DRAFT' : true;
@@ -443,6 +459,7 @@ export function ParkingLayoutView() {
     try {
       const cam = await createCamera(selectedSiteId, newCameraName.trim());
       setCameras((prev) => [cam, ...prev]);
+      setSites((prev) => prev.map((x) => (x.id === selectedSiteId ? { ...x, cameras_count: x.cameras_count + 1 } : x)));
       setSelectedCameraId(cam.id);
       setIsNewCameraModalOpen(false);
       setNewCameraName('');
@@ -638,11 +655,14 @@ export function ParkingLayoutView() {
                     <span>Edit Vertices</span>
                   </button>
 
-                  {currentPoints.length > 0 && (
+                  {/* Shown for the whole drawing session (not only after the first vertex) so the toolbar
+                      never changes height between clicks and the canvas does not jump under the cursor. */}
+                  {(drawingMode === 'draw_space' || drawingMode === 'draw_approach' || currentPoints.length > 0) && (
                     <>
                       <button
                         onClick={() => setCurrentPoints((prev) => prev.slice(0, -1))}
-                        className="flex items-center space-x-1 px-2.5 py-1.5 rounded bg-command-elevated text-command-muted hover:text-command-text"
+                        disabled={currentPoints.length === 0}
+                        className="flex items-center space-x-1 px-2.5 py-1.5 rounded bg-command-elevated text-command-muted hover:text-command-text disabled:opacity-50"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Undo Point</span>
@@ -726,6 +746,15 @@ export function ParkingLayoutView() {
             </div>
           )}
 
+          {activeRightTab === 'occupancy' && <div className="px-3 py-2 text-xs flex flex-wrap gap-3 bg-white rounded-lg border">
+            {clipBays ? <>
+              <strong>Last frame · {clip?.id.slice(0,8)}</strong>
+              <span className="font-bold text-red-700">■ Empty</span>
+              <span className="font-bold text-green-700">■ Full</span>
+              <span>Grey · Unknown / Amber · Occluded</span>
+              <span>Clip results on the reference image</span>
+            </> : 'Layout only. Select a completed clip matching this verified layout to see red empty bays and green full bays.'}
+          </div>}
           {/* Interactive Canvas */}
           <div className="flex-1 min-h-0">
             <ParkingCanvas
@@ -733,6 +762,7 @@ export function ParkingLayoutView() {
               status={activeLayout?.status || 'DRAFT'}
               calibrationStatus={activeCamera?.calibration_status || 'NOT_CONFIGURED'}
               parkingSpaces={parkingSpaces}
+              occupancy={clipBays}
               approachZones={approachZones}
               selectedSpaceId={selectedSpaceId}
               drawingMode={drawingMode}
@@ -790,6 +820,8 @@ export function ParkingLayoutView() {
 
           {activeRightTab === 'occupancy' ? (
             <ParkingOccupancyPanel
+              key={selectedCameraId}
+              onClipChange={setClip}
               cameraId={selectedCameraId}
               cameraName={activeCamera?.name}
               activeLayoutId={activeLayout?.id}
@@ -802,6 +834,7 @@ export function ParkingLayoutView() {
               cameraName={activeCamera?.name}
               hasReferenceImage={Boolean(activeCamera?.reference_image_path)}
               activeLayoutId={activeLayout?.id}
+              onGateChange={() => setGuideRefreshKey((k) => k + 1)}
               onCalibrationInvalidated={async () => {
                 if (selectedSiteId) {
                   const camList = await fetchSiteCameras(selectedSiteId);

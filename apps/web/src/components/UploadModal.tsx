@@ -17,9 +17,10 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Advanced inference tuning controls
-  const [confidenceThreshold, setConfidenceThreshold] = useState(0.25);
-  const [samplingFps, setSamplingFps] = useState(5.0);
-  const [maxFrames, setMaxFrames] = useState(150);
+  const [mode, setMode] = useState("Detailed");
+  const [confidenceThreshold, setConfidenceThreshold] = useState(0.10);
+  const [samplingFps, setSamplingFps] = useState(30.0);
+  const [maxFrames, setMaxFrames] = useState(900);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   if (!isOpen) return null;
@@ -57,6 +58,8 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
       // 2. Queue background inference
       await triggerProcessing(session.id, {
         confidence_threshold: confidenceThreshold,
+        detailed: mode !== "Standard",
+        grid: mode === "Grid",
         sampling_fps: samplingFps,
         max_frames: maxFrames,
       });
@@ -73,7 +76,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-100 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg rounded-xl glass-panel-elevated p-6 space-y-5 shadow-2xl border border-command-border">
+      <div className="w-full max-w-lg max-h-[94vh] overflow-y-auto rounded-xl glass-panel-elevated p-6 space-y-5 shadow-2xl border border-command-border">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-command-border pb-3">
           <div className="flex items-center space-x-2">
@@ -143,7 +146,20 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
           </div>
         )}
 
-        {/* Advanced tuning expandable */}
+        <div className="rounded-xl bg-command-elevated p-3 space-y-2 text-xs">
+          <div className="flex gap-2">
+            {[[0.25,'Standard'], [0.10,'Detailed'], [0.06,'Grid']].map(([score, label]) =>
+              <button type="button" key={label} aria-pressed={label === mode} onClick={() => {setMode(String(label)); setConfidenceThreshold(Number(score));}}
+                className={`rounded-full px-3 py-2 font-medium ${label === mode ? 'bg-brand text-white' : 'bg-white text-command-muted'}`}>
+                {label} · {(label === mode ? confidenceThreshold : Number(score)).toFixed(2)}
+              </button>)}
+          </div>
+          <p>Inspect up to {Math.min(30, maxFrames / samplingFps).toFixed(1)} seconds from the start. {mode === 'Grid'
+            ? "Grid adds four overlapping crops to three full views. It takes longer and can produce more false alarms."
+            : mode === 'Detailed'
+            ? "Detailed uses three YOLO views per frame. It takes longer and can highlight puddles or shadows."
+            : "Standard uses one YOLO view per frame."}</p>
+        </div>
         <div className="border-t border-command-border pt-3">
           <button
             type="button"
@@ -162,9 +178,9 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
               </div>
               <input
                 type="range"
-                min="0.10"
+                min="0.05"
                 max="0.80"
-                step="0.05"
+                step="0.01"
                 value={confidenceThreshold}
                 onChange={(e) => setConfidenceThreshold(parseFloat(e.target.value))}
                 className="w-full accent-radar-bright"
@@ -177,7 +193,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
               <input
                 type="range"
                 min="1.0"
-                max="15.0"
+                max="30.0"
                 step="1.0"
                 value={samplingFps}
                 onChange={(e) => setSamplingFps(parseFloat(e.target.value))}
@@ -191,7 +207,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
               <input
                 type="range"
                 min="30"
-                max="300"
+                max="900"
                 step="30"
                 value={maxFrames}
                 onChange={(e) => setMaxFrames(parseInt(e.target.value))}
@@ -215,7 +231,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
             disabled={!selectedFile || isUploading}
             className="px-5 py-2 rounded-md bg-radar-bright hover:bg-radar-green disabled:opacity-50 disabled:cursor-not-allowed text-command-bg font-bold text-xs transition-all shadow-radar"
           >
-            {isUploading ? 'Spooling & Launching...' : 'Start Drive Review'}
+            {isUploading ? 'Starting inspection…' : 'Start Drive Review'}
           </button>
         </div>
       </div>

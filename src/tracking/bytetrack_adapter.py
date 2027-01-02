@@ -9,6 +9,7 @@ from verified human incident candidates.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,8 @@ import yaml
 
 from ultralytics.engine.results import Boxes
 from ultralytics.trackers.byte_tracker import BYTETracker
+
+from src.tracking.isolated_ids import isolated_track_class
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class TrackObservation:
     class_id: int = 0
     model_sha256: str = ""
     processing_status: str = "active"
+    detection_index: int = -1
 
 
 @dataclass
@@ -76,7 +80,8 @@ def _create_args_namespace(cfg: ByteTrackConfig) -> types.SimpleNamespace:
         new_track_thresh=cfg.new_track_thresh,
         track_buffer=cfg.track_buffer,
         match_thresh=cfg.match_thresh,
-        fuse_score=True,
+        # Score fusion would demand IoU >= 0.67 at confidence 0.3, which a weak, moving pothole never meets.
+        fuse_score=False,
         gmc_method="none",
         proximity_thresh=0.5,
         appearance_thresh=0.25,
@@ -110,17 +115,25 @@ def load_bytetrack_config(config_path: Path | str) -> ByteTrackConfig:
 class ByteTrackAdapter:
     """Stateful adapter wrapping Ultralytics BYTETracker for a single drive session."""
 
-    def __init__(self, config: ByteTrackConfig):
+    def __init__(self, config: ByteTrackConfig, frame_rate: Optional[float] = None):
         self.config = config
         self._args = _create_args_namespace(config)
-        self._tracker = BYTETracker(self._args)
+        if frame_rate:  # track_buffer is written for config.fps; keep the same duration at the sampled rate
+            self._args.track_buffer = max(1, round(config.track_buffer * frame_rate / config.fps))
+        self._ids = itertools.count(1)
+        self._tracker = self._new_tracker()
         self._tracks: Dict[int, TrackSummary] = {}
         self._last_timestamp: float = -1.0
         self._last_frame_number: int = -1
 
+    def _new_tracker(self) -> BYTETracker:
+        tracker = BYTETracker(self._args)
+        tracker.track_class = isolated_track_class(self._ids)  # IDs are never reused, even after a reset
+        return tracker
+
     def reset(self) -> None:
         """Reset internal tracker state when a new session starts or discontinuity occurs."""
-        self._tracker = BYTETracker(self._args)
+        self._tracker = self._new_tracker()
         self._tracks.clear()
         self._last_timestamp = -1.0
         self._last_frame_number = -1
@@ -146,14 +159,12 @@ class ByteTrackAdapter:
         if not detections:
             empty_tensor = torch.empty((0, 6), dtype=torch.float32)
             boxes = Boxes(empty_tensor, orig_shape=frame_shape)
-            try:
-                self._tracker.update(boxes)
-            except Exception:
-                pass
+            self._tracker.update(boxes.cpu().numpy())
             return []
 
         rows = []
-        for d in detections:
+        indices = []
+        for index, d in enumerate(detections):
             x1 = float(d.get("x_min", d.get("x1", 0.0)))
             y1 = float(d.get("y_min", d.get("y1", 0.0)))
             x2 = float(d.get("x_max", d.get("x2", 0.0)))
@@ -161,6 +172,7 @@ class ByteTrackAdapter:
             conf = float(d.get("confidence", d.get("score", 0.0)))
             cls_id = float(d.get("class_id", 0.0))
             if x2 > x1 and y2 > y1 and 0.0 <= conf <= 1.0:
+                indices.append(index)
                 rows.append([x1, y1, x2, y2, conf, cls_id])
 
         if not rows:
@@ -169,10 +181,8 @@ class ByteTrackAdapter:
         dets_tensor = torch.tensor(rows, dtype=torch.float32)
         boxes = Boxes(dets_tensor, orig_shape=frame_shape)
 
-        try:
-            online_targets = self._tracker.update(boxes)
-        except Exception:
-            return []
+        online_targets = self._tracker.update(boxes.cpu().numpy())
+        claimed = set()
 
         current_observations: List[TrackObservation] = []
 
@@ -183,9 +193,18 @@ class ByteTrackAdapter:
                 conf = float(target[5])
                 cls_id = int(target[6]) if len(target) > 6 else 0
             else:
-                continue
+                raise RuntimeError("Invalid ByteTrack observation")
+            # Ultralytics returns the source index after class ID. Confidence
+            # and predicted coordinates are not unique detection identifiers.
+            if len(target) < 8 or not float(target[7]).is_integer():
+                raise RuntimeError("Missing ByteTrack source index")
+            index = int(target[7])
+            if not 0 <= index < len(indices) or index in claimed:
+                raise RuntimeError("Invalid or duplicate ByteTrack source index")
+            claimed.add(index)
 
             obs = TrackObservation(
+                detection_index=indices[index],
                 session_id=session_id,
                 track_id=track_id,
                 frame_number=frame_number,

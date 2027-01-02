@@ -81,8 +81,9 @@ export function ParkingSetupGuide({
 
   const activeBays = (layout?.parking_spaces ?? []).filter((s) => s.active !== false).length;
   const verifiedLayout = layouts.find((l) => l.status === 'VERIFIED') ?? null;
+  // Only runs that actually counted bays on the current verified layout count as progress.
   const latestDone = jobs
-    .filter((j) => j.status === 'COMPLETE')
+    .filter((j) => j.status === 'COMPLETE' && j.total_bays > 0 && (!verifiedLayout || j.layout_revision_id === verifiedLayout.id))
     .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))[0];
   const gateAllowed = gate?.operational_gate === 'ALLOWED' && gate.is_fresh;
 
@@ -135,7 +136,7 @@ export function ParkingSetupGuide({
     {
       key: 'occupancy',
       title: 'Count occupancy',
-      state: running ? 'current' : latestDone ? 'done' : gateAllowed ? 'current' : 'todo',
+      state: running ? 'current' : latestDone && verifiedLayout ? 'done' : gateAllowed ? 'current' : 'todo',
       detail: running
         ? `${humanReason(running.status)} · ${Math.round(running.progress_pct)}%`
         : latestDone
@@ -146,9 +147,11 @@ export function ParkingSetupGuide({
     {
       key: 'capacity',
       title: 'Safe capacity',
-      state: capacity && capacity.operational_gate === 'ALLOWED' ? 'done' : latestDone ? 'current' : 'todo',
-      detail: capacity
-        ? `${capacity.usable_available_count} usable of ${capacity.total_bays} bays`
+      state: latestDone && capacity && capacity.operational_gate === 'ALLOWED' && capacity.total_bays > 0 ? 'done' : latestDone ? 'current' : 'todo',
+      detail: latestDone && capacity && capacity.total_bays > 0
+        ? capacity.usable_available_count === 0 && capacity.vacant_unassessed_count > 0
+          ? `${capacity.vacant_unassessed_count} vacant bay${capacity.vacant_unassessed_count === 1 ? ' needs' : 's need'} a pavement inspection before counting as usable`
+          : `${capacity.usable_available_count} usable of ${capacity.total_bays} bays`
         : 'Combines occupancy with reviewed hazards.',
       action: latestDone ? { label: 'Open', run: () => onGoTo('occupancy') } : undefined,
     },
@@ -157,19 +160,20 @@ export function ParkingSetupGuide({
   const current = steps.find((s) => s.state === 'current' || s.state === 'blocked');
   const doneCount = steps.filter((s) => s.state === 'done').length;
 
-  const kpis = capacity
+  const kpis = capacity && capacity.total_bays > 0
     ? [
         { label: 'Bays', value: capacity.total_bays },
-        { label: 'Usable now', value: capacity.usable_available_count, tone: 'text-emerald-700' },
-        { label: 'Occupied', value: capacity.occupied_count, tone: 'text-rose-700' },
+        { label: 'Clip estimate', value: capacity.usable_available_count, tone: 'text-emerald-700' },
+        { label: 'Occupied', value: capacity.occupied_count, tone: 'text-green-700' },
+        { label: 'Vacant, awaiting inspection', value: capacity.vacant_unassessed_count, tone: 'text-sky-700' },
         { label: 'Hazard / approach blocked', value: capacity.hazard_blocked_count + capacity.approach_blocked_count, tone: 'text-amber-700' },
         { label: 'Unknown / occluded', value: capacity.unknown_count + capacity.occluded_count + capacity.inference_blocked_count },
       ]
-    : latestDone
+    : latestDone && latestDone.total_bays > 0
     ? [
         { label: 'Bays', value: latestDone.total_bays },
-        { label: 'Vacant (last run)', value: latestDone.final_vacant_count, tone: 'text-emerald-700' },
-        { label: 'Occupied (last run)', value: latestDone.final_occupied_count, tone: 'text-rose-700' },
+        { label: 'Vacant (last run)', value: latestDone.final_vacant_count, tone: 'text-red-700' },
+        { label: 'Occupied (last run)', value: latestDone.final_occupied_count, tone: 'text-green-700' },
         { label: 'Unknown / occluded', value: latestDone.final_unknown_count + latestDone.final_occluded_count },
       ]
     : null;
@@ -240,7 +244,7 @@ export function ParkingSetupGuide({
       </ol>
 
       {kpis && (
-        <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
           {kpis.map((k) => (
             <div key={k.label} className="flex flex-col-reverse rounded-2xl bg-command-bg border border-command-border px-4 py-3">
               <dt className="text-[11px] text-command-muted mt-0.5">{k.label}</dt>

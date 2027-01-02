@@ -1,0 +1,24 @@
+# Short GPU run that measures speed before the long run. Its model is not used.
+run_id: anpr_rec_probe_gpu
+data:
+  train: {count: 9600, seed: 101}
+  val: {count: 500, seed: 202}      # picks the checkpoint; synthetic, never reported as real
+  holdout: {count: 500, seed: 303}  # sanity check after training
+paddleocr:
+  version: v3.8.0
+  config: configs/rec/PP-OCRv4/en_PP-OCRv4_mobile_rec.yml
+  pretrained: en_PP-OCRv4_mobile_rec_pretrained
+  pretrained_sha256: d44bb3a571b719cfd8ac2949ecc8a5777107ced0a00b98808ab5112b74ee8a46
+overrides:
+  Global.seed: 101
+  Global.log_smooth_window: 1       # log each step, not a 20-step median
+  Global.distributed: false
+  Optimizer.lr.learning_rate: 0.0001
+  Optimizer.lr.warmup_epoch: 0
+  Global.epoch_num: 1
+  Global.save_epoch_step: 1
+  Global.print_batch_step: 20
+  Global.eval_batch_step: [0, 100]
+  Global.use_gpu: true
+  Train.sampler.first_bs: 96
+  Train.loader.batch_size_per_card: 96

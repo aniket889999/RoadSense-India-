@@ -35,16 +35,16 @@ temporal:
   dropout_tolerance_frames: 2
 
 rendering:
-  vacant_color_bgr: [0, 255, 0]      # Neon Green
+  vacant_color_bgr: [0, 0, 255]      # Empty = red
   vacant_fill_alpha: 0.25
-  occupied_color_bgr: [0, 0, 255]    # Red
+  occupied_color_bgr: [0, 255, 0]    # Full = green
   occupied_fill_alpha: 0.35
   unknown_color_bgr: [128, 128, 128] # Gray
   unknown_fill_alpha: 0.20
   occluded_color_bgr: [0, 165, 255]  # Amber / Orange
   occluded_fill_alpha: 0.30
   vehicle_box_bgr: [255, 255, 0]     # Cyan
-  draw_vehicle_boxes: true
+  draw_vehicle_boxes: false
   draw_track_ids: true
   draw_bay_labels: true
   draw_summary_hud: true

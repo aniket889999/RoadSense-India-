@@ -30,6 +30,8 @@ from src.parking.occupancy_engine import (
 )
 from src.parking.vehicle_detector import LocalVehicleDetector
 
+VEHICLE_WEIGHTS = str(Path(__file__).resolve().parents[1] / "models" / "yolov8n.pt")
+
 
 @pytest.fixture
 def base_config() -> ParkingOccupancyConfig:
@@ -43,7 +45,7 @@ def test_config_strict_loader_and_sha256(base_config):
     assert base_config.detector.allowed_classes == [2, 3, 5, 7]
     assert base_config.scoring.min_bay_coverage_ratio > 0.0
     assert base_config.temporal.min_frames_occupied >= 1
-    assert base_config.rendering.vacant_color_bgr == [0, 255, 0]
+    assert base_config.rendering.vacant_color_bgr == [0, 0, 255]
 
 
 def test_config_loader_rejects_invalid_values():
@@ -270,6 +272,30 @@ def test_parking_occupancy_engine_multi_bay_evaluation(base_config):
     assert res.occupied_count == 0
 
 
+def test_bay_hidden_by_a_passing_vehicle_is_not_reported_vacant(base_config):
+    """A large foreground vehicle hides a parked car: the bay is unseen, not empty."""
+    spaces = [{
+        "id": "bay_01", "operator_label": "Bay-01", "space_type": "STANDARD",
+        "polygon_normalized": [{"x": 0.40, "y": 0.30}, {"x": 0.55, "y": 0.30}, {"x": 0.55, "y": 0.45}, {"x": 0.40, "y": 0.45}],
+    }]
+    engine = ParkingOccupancyEngine(base_config, spaces, video_width=1000, video_height=1000)
+    parked = VehicleDetection(class_id=2, class_name="car", confidence=0.88,
+                              bbox_xyxy=(400.0, 300.0, 550.0, 450.0), track_id=1, center_xy=(475.0, 375.0))
+    passing = VehicleDetection(class_id=2, class_name="car", confidence=0.93,
+                               bbox_xyxy=(100.0, 150.0, 950.0, 900.0), track_id=2, center_xy=(525.0, 525.0))
+    for f in range(1, 4):
+        engine.process_frame(f, f * 0.033, [parked])
+    for f in range(4, 40):
+        res = engine.process_frame(f, f * 0.033, [passing])
+    assert res.bay_states["bay_01"].current_state == OccupancyState.OCCLUDED
+    assert res.vacant_count == 0
+    # once the view is clear and the car really has gone, the bay becomes vacant
+    for f in range(40, 50):
+        res = engine.process_frame(f, f * 0.033, [])
+    assert res.bay_states["bay_01"].current_state == OccupancyState.VACANT
+
+
+@pytest.mark.requires_local_assets(VEHICLE_WEIGHTS)
 def test_vehicle_detector_checkpoint_validation():
     """Verify LocalVehicleDetector validates checkpoint integrity and class mapping."""
     cfg = DetectorConfig(
@@ -292,6 +318,7 @@ def test_vehicle_detector_checkpoint_validation():
     assert len(dets) == 0
 
 
+@pytest.mark.requires_local_assets(VEHICLE_WEIGHTS)
 def test_vehicle_detector_rejects_tampered_sha():
     """Verify detector raises ValueError if checkpoint SHA does not match expected hash."""
     cfg = DetectorConfig(
@@ -423,11 +450,11 @@ def test_annotator_independent_alpha_rendering(base_config):
         timestamp_sec=0.0,
     )
 
-    # Check center pixel (250, 250): should be blended with green (0, 255, 0)
+    # Check center pixel (250, 250): should be blended with red (0, 0, 255)
     # Original is (100, 100, 100), vacant alpha = 0.25 (or 0.35)
     center_bgr = rendered_vacant[250, 250]
-    assert center_bgr[1] > 130  # Green increased
-    assert center_bgr[0] < 100 and center_bgr[2] < 100  # Blue & Red reduced
+    assert center_bgr[2] > 130  # Red increased
+    assert center_bgr[0] < 100 and center_bgr[1] < 100  # Blue & Green reduced
 
 
 def test_temporal_bay_tracker_all_five_state_transitions(base_config):
@@ -646,12 +673,27 @@ def test_bytetrack_yaml_validation_and_symlink_rejection(tmp_path):
 
 
 def test_bytetrack_fps_and_frame_rate_argument():
-    """Verify runtime validated video FPS is correctly stored and passed to BYTETracker."""
+    """Verify runtime validated video FPS is correctly stored."""
     from src.parking.vehicle_tracker import ParkingByteTracker
 
     tracker = ParkingByteTracker(fps=45)
     assert tracker.fps == 45
     assert tracker.min_hits == 2
+
+
+def test_tracker_uses_the_published_bytetrack_constructor(monkeypatch):
+    """A locally patched library must not be needed: upstream BYTETracker takes only ``args``."""
+    from src.parking.vehicle_tracker import ParkingByteTracker
+
+    built = []
+
+    class Published:
+        def __init__(self, args):
+            built.append(args)
+
+    monkeypatch.setattr("src.parking.vehicle_tracker.BYTETracker", Published)
+    ParkingByteTracker(fps=45).reset()
+    assert len(built) == 2
 
 
 def test_bytetrack_consecutive_min_hits_semantics():

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Generator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Generator, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
@@ -66,28 +66,31 @@ def stream_video_frames(
 
     try:
         source_fps = metadata.avg_fps if metadata.avg_fps > 0 else 30.0
-        step = max(1, int(round(source_fps / options.target_fps)))
-        start_frame = int(math.floor(options.start_seconds * source_fps))
-        max_source_frame = int(math.ceil((options.start_seconds + options.max_duration_seconds) * source_fps))
+        rate = min(source_fps, options.target_fps)
+        start_frame = math.floor(options.start_seconds * source_fps)
+        stop = math.ceil((options.start_seconds + options.max_duration_seconds) * source_fps)
         if metadata.frame_count:
-            max_source_frame = min(max_source_frame, metadata.frame_count)
-
-        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
-        current_frame = start_frame
-        yielded_count = 0
-
-        while current_frame < max_source_frame and yielded_count < options.max_frames:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, current_frame)
-            ret, frame = cap.read()
-            if not ret or frame is None:
+            stop = min(stop, metadata.frame_count)
+        # Apply rotation once, including on OpenCV builds which auto-rotate.
+        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
+            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
+        if start_frame and not cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame):
+            raise RuntimeError("Video cannot seek to the selected window")
+        sample = 0
+        target = start_frame
+        for index in range(start_frame, stop):
+            if sample >= options.max_frames or target >= stop:
                 break
-
-            oriented = rotate_frame(frame, metadata.rotation_degrees)
-            timestamp = current_frame / source_fps
-
-            yield (current_frame, timestamp, oriented)
-            yielded_count += 1
-            current_frame += step
+            if not cap.grab():
+                raise RuntimeError(f"Decoder stopped before expected frame {target}")
+            if index != target:
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                raise RuntimeError(f"Cannot decode source frame {index}")
+            yield index, index / source_fps, rotate_frame(frame, metadata.rotation_degrees)
+            sample += 1
+            target = start_frame + round(sample * source_fps / rate)
     finally:
         cap.release()
 
@@ -118,71 +121,43 @@ def render_detection_overlays(
         if float(d.get("confidence", 0.0)) >= confidence_threshold
     ]
 
-    # 2. Draw Target Markers
+    # A dark outline keeps both shapes readable on asphalt and reflected sky.
+    green, gold, ink = (66, 255, 54), (25, 207, 255), (16, 22, 17)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    stroke = max(2, min(6, round(width / 380)))
+    scale = max(.40, min(.86, width / 2050))
+    hud_h = max(25, round(scale * 72))
     for det in valid_dets:
-        x_min = max(0, min(width - 1, int(round(float(det["x_min"])))))
-        y_min = max(0, min(height - 1, int(round(float(det["y_min"])))))
-        x_max = max(0, min(width - 1, int(round(float(det["x_max"])))))
-        y_max = max(0, min(height - 1, int(round(float(det["y_max"])))))
+        x, y, r, t = (max(0, min(bound - 1, round(float(det[key])))) for key, bound in
+                      zip(("x_min", "y_min", "x_max", "y_max"), (width, height, width, height)))
+        if x >= r or y >= t:
+            continue
+        center = ((x+r)//2, (y+t)//2)
+        radius = max(13, math.ceil(math.hypot(r-x, t-y)/2) + stroke*2)
+        for color, thickness in [(ink, stroke+3), (green, stroke)]:
+            cv2.circle(canvas, center, radius, color, thickness, cv2.LINE_AA)
+        for color, thickness in [(ink, stroke+2), (gold, max(2, stroke-1))]:
+            cv2.rectangle(canvas, (x,y), (r,t), color, thickness, cv2.LINE_AA)
+        flow = det.get("motion_only")
+        text = "TRACKED" if flow else f"YOLO  {det['confidence']:.2f}"
+        (tw, th), base = cv2.getTextSize(text, font, scale, 1)
+        lx = max(6, min(width-tw-10, center[0]-tw//2))
+        ly = center[1]-radius-base-9
+        if ly < hud_h + th + 5:
+            ly = min(height-base-6, center[1]+radius+th+7)
+        cv2.rectangle(canvas, (lx-6, ly-th-5), (lx+tw+6, ly+base+2), ink, -1)
+        cv2.putText(canvas, text, (lx,ly), font, scale, green if flow else gold, 1, cv2.LINE_AA)
 
-        conf = float(det.get("confidence", 0.0))
-        track_id = det.get("track_id")
-
-        center_x = (x_min + x_max) // 2
-        center_y = (y_min + y_max) // 2
-        radius = max(12, int(math.ceil(max(x_max - x_min, y_max - y_min) / 2.0)) + 6)
-
-        # Neon-green circle & crosshair
-        cv2.circle(canvas, (center_x, center_y), radius, (0, 220, 0), 2, cv2.LINE_AA)
-        cv2.circle(canvas, (center_x, center_y), radius + 2, (0, 160, 0), 1, cv2.LINE_AA)
-
-        cv2.line(canvas, (center_x - 4, center_y), (center_x + 4, center_y), (0, 255, 0), 1)
-        cv2.line(canvas, (center_x, center_y - 4), (center_x, center_y + 4), (0, 255, 0), 1)
-
-        # Label Pill
-        track_tag = f"Track #{track_id} | " if track_id is not None else ""
-        label = f"Pothole candidate | {track_tag}{conf * 100:.0f}%"
-
-        font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = 0.45
-        thickness = 1
-        (text_w, text_h), baseline = cv2.getTextSize(label, font, font_scale, thickness)
-
-        label_x = max(6, min(width - text_w - 12, x_min))
-        label_y = max(text_h + 8, y_min - 8)
-
-        # Label background
-        cv2.rectangle(
-            canvas,
-            (label_x - 3, label_y - text_h - 4),
-            (label_x + text_w + 3, label_y + baseline),
-            (10, 15, 20),
-            -1,
-        )
-        cv2.rectangle(
-            canvas,
-            (label_x - 3, label_y - text_h - 4),
-            (label_x + text_w + 3, label_y + baseline),
-            (0, 220, 0),
-            1,
-        )
-        cv2.putText(canvas, label, (label_x, label_y), font, font_scale, (0, 255, 0), thickness, cv2.LINE_AA)
-
-    # 3. Top HUD Banner
-    hud_h = 44
-    cv2.rectangle(canvas, (0, 0), (width, hud_h), (11, 15, 20), -1)
-    cv2.line(canvas, (0, hud_h), (width, hud_h), (31, 46, 64), 1)
-
-    title = "ROADSENSE INDIA · MEDIA INTELLIGENCE"
-    subtitle = "AI SUGGESTION — NOT HUMAN VERIFIED"
-    time_info = f"Frame {frame_index} | {timestamp_seconds:.2f}s | {len(valid_dets)} target(s)"
-
-    cv2.putText(canvas, title, (10, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 0), 1, cv2.LINE_AA)
-    cv2.putText(canvas, subtitle, (10, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (0, 200, 255), 1, cv2.LINE_AA)
-
-    (tw, _), _ = cv2.getTextSize(time_info, cv2.FONT_HERSHEY_SIMPLEX, 0.40, 1)
-    cv2.putText(canvas, time_info, (max(10, width - tw - 12), 26), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (148, 163, 184), 1, cv2.LINE_AA)
-
+    cv2.rectangle(canvas, (0, 0), (width, hud_h), (19, 21, 15), -1)
+    cv2.rectangle(canvas, (0, 0), (stroke+2, hud_h), green, -1)
+    cv2.putText(canvas, "ROAD INSPECTION", (14, int(hud_h*.66)), font, scale, green, 1, cv2.LINE_AA)
+    if width >= 595:
+        cv2.putText(canvas, "POTHOLE CANDIDATES   /   REVIEW REQUIRED",
+                    (round(width*.265), int(hud_h*.64)), font, scale*.76, (225,230,225), 1, cv2.LINE_AA)
+    info = f"{timestamp_seconds:.2f}s    {len(valid_dets)} marked"
+    tw = cv2.getTextSize(info, font, scale*.82, 1)[0][0]
+    if width > 340:
+        cv2.putText(canvas, info, (width-tw-14,int(hud_h*.65)), font, scale*.82, (235,238,247), 1, cv2.LINE_AA)
     return canvas
 
 

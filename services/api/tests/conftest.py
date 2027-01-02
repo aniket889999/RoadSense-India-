@@ -1,31 +1,43 @@
-import os
-import shutil
-import tempfile
-from pathlib import Path
+"""API fixtures. Keep application imports below the root pytest_configure hook."""
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from services.api.app.db.base import Base
-from services.api.app.db.session import get_db
-import services.api.app.services.stability_job_manager as job_mgr_module
-import services.api.app.services.parking_occupancy_job_manager as occ_job_mgr_module
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    # Also fail closed if --confcutdir excluded the root conftest.
+    if not getattr(config, "_roadsense_storage", None):
+        raise pytest.UsageError("API tests require the root pytest storage isolation hook")
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(api_storage, monkeypatch):
+    from services.api.app.core.config import settings
+
+    for key, value in api_storage.items():
+        monkeypatch.setattr(settings, key, value)
 
 
 @pytest_asyncio.fixture
-async def db_session(monkeypatch):
-    tmp_dir = tempfile.mkdtemp(prefix="roadsense_test_db_")
-    db_path = Path(tmp_dir) / "test.db"
-    test_db_url = f"sqlite+aiosqlite:///{db_path}"
-
-    engine = create_async_engine(
-        test_db_url,
-        echo=False,
-        connect_args={"check_same_thread": False, "timeout": 30.0},
+async def session_factory(api_storage, monkeypatch):
+    """One database for HTTP requests, independent sessions and background workers."""
+    from services.api.app import main
+    from services.api.app.db import session as db
+    from services.api.app.db.base import Base
+    from services.api.app.services import (
+        parking_occupancy_job_manager,
+        stability_job_manager,
+        video_processor,
     )
 
-    from sqlalchemy import event
+    engine = create_async_engine(
+        api_storage["DATABASE_URL"],
+        connect_args={"check_same_thread": False, "timeout": 30.0},
+    )
 
     @event.listens_for(engine.sync_engine, "connect")
     def set_sqlite_pragma(dbapi_connection, connection_record):
@@ -33,34 +45,36 @@ async def db_session(monkeypatch):
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=10000")
         cursor.close()
-    session_factory = async_sessionmaker(
-        bind=engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-        autoflush=False,
-    )
-    monkeypatch.setattr(job_mgr_module, "async_session_factory", session_factory)
-    monkeypatch.setattr(occ_job_mgr_module, "async_session_factory", session_factory)
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    async with session_factory() as session:
-        yield session
-
-    await engine.dispose()
-    shutil.rmtree(tmp_dir, ignore_errors=True)
+    try:
+        factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+        # Each worker imports the factory by value. get_db looks it up in db.
+        for module in (db, video_processor, stability_job_manager, parking_occupancy_job_manager):
+            monkeypatch.setattr(module, "async_session_factory", factory)
+        monkeypatch.setattr(db, "engine", engine)
+        monkeypatch.setattr(main, "engine", engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        yield factory
+    finally:
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture
-async def client(db_session):
+async def db_session(session_factory):
+    async with session_factory() as session:
+        yield session
+
+
+@pytest_asyncio.fixture
+async def client(db_session, monkeypatch):
+    from services.api.app.db.session import get_db
     from services.api.app.main import app
 
     async def override_get_db():
         yield db_session
 
-    app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
-    app.dependency_overrides.clear()

@@ -9,7 +9,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from services.api.app.core.config import settings
-from services.api.app.db.session import async_session_factory
 from services.api.app.main import app
 from services.api.app.models.entities import Camera, ParkingOccupancyJob, Site
 from src.parking.contracts import OperationalGate, StabilityDecision
@@ -18,7 +17,7 @@ from src.parking.stability_engine import evaluate_video_camera_stability
 
 
 @pytest.mark.anyio
-async def test_safe_job_deletion_and_retention_controls(tmp_path, monkeypatch):
+async def test_safe_job_deletion_and_retention_controls(tmp_path, monkeypatch, session_factory):
     """Verify safe job deletion endpoint purges confined artifact directory and database record."""
     import uuid
     uid = uuid.uuid4().hex[:8]
@@ -30,7 +29,7 @@ async def test_safe_job_deletion_and_retention_controls(tmp_path, monkeypatch):
     cam_id = f"cam_del_{uid}"
     job_id = f"{uuid.uuid4()}"
 
-    async with async_session_factory() as db:
+    async with session_factory() as db:
         site = Site(id=site_id, name="Delete Test Site")
         cam = Camera(id=cam_id, site_id=site_id, name="Cam Delete")
         job = ParkingOccupancyJob(

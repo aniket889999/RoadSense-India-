@@ -1,464 +1,226 @@
-"""Video processing service: Bounded streaming, YOLOv8n inference, ByteTrack association, and FFmpeg encoding."""
-
+"""One immutable result per drive session. Reruns use a distinct session ID."""
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
+import math
 import os
+import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-import cv2
-import numpy as np
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from services.api.app.core.config import settings
+import cv2
+from sqlalchemy import select, update
+
+from services.api.app.core.config import REPO_ROOT, settings
 from services.api.app.core.logging import logger
 from services.api.app.db.session import async_session_factory
-from services.api.app.models.entities import (
-    Artifact,
-    DriveSession,
-    RawDetection,
-    RoadEvent,
-)
-from services.api.app.schemas.session import (
-    SessionProcessRequest,
-    SessionProgressEvent,
-)
-from services.api.app.services.event_fusion import (
-    DetectionCandidate,
-    cluster_detections_into_road_events,
-    fuse_tracks_into_road_events,
-)
+from services.api.app.models.entities import Artifact, DriveSession, RawDetection, RoadEvent
+from services.api.app.schemas.session import SessionProcessRequest, SessionProgressEvent
+from services.api.app.services import gps_track as gt
+from services.api.app.services.event_fusion import DetectionCandidate, cluster_detections_into_road_events
 from services.api.app.services.live_manager import ws_manager
 from services.api.app.services.model_loader import get_verified_model
-from src.media.encoder import encode_frames_to_mp4
 from src.media.frame_pipeline import (
-    FrameProcessingOptions,
-    extract_evidence_crop,
-    render_detection_overlays,
-    stream_video_frames,
+    FrameProcessingOptions, extract_evidence_crop, stream_video_frames,
 )
-from src.media.inspector import MediaMetadata, inspect_media_file
-from src.tracking.bytetrack_adapter import (
-    ByteTrackAdapter,
-    load_bytetrack_config,
-)
+from src.media.inspector import inspect_media_file
+from src.media.road_markers import ReplayMarkers, detect_road_boxes
+from src.parking.video_annotator import FFmpegStreamEncoder
+from src.tracking.bytetrack_adapter import ByteTrackAdapter, load_bytetrack_config
+
+ACTIVE = ("reserved", "processing", "validating", "sampling", "model_loading",
+          "decoding", "detecting", "tracking", "fusing_events", "encoding")
+# The frozen model and the upstream track ID allocator are shared in this process.
+_pipeline = asyncio.Semaphore(1)
 
 
-# Global in-memory set of cancelled session IDs
-CANCELLED_SESSIONS: set[str] = set()
+def file_digest(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def cancel_session_processing(session_id: str) -> None:
-    """Request graceful cancellation of a running video processing job."""
-    CANCELLED_SESSIONS.add(session_id)
+async def transition(db, sid, previous, state, **values):
+    result = await db.execute(
+        update(DriveSession).where(DriveSession.id == sid, DriveSession.processing_state.in_(previous))
+        .values(processing_state=state, **values)
+    )
+    if result.rowcount != 1:
+        await db.rollback()
+        return False
+    await db.commit()
+    return True
 
 
-def is_session_cancelled(session_id: str) -> bool:
-    return session_id in CANCELLED_SESSIONS
+async def notify(sid, stage, message, **fields):
+    event = SessionProgressEvent(session_id=sid, stage=stage, message=message, **fields)
+    await ws_manager.broadcast_progress(sid, event)
 
 
-def _compute_file_sha256(filepath: Path) -> str:
-    h = hashlib.sha256()
-    with open(filepath, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def _sample(model, tracker, sid, sha, sample, request, folder, encoder):
+    index, timestamp, frame = sample
+    candidates = detect_road_boxes(model, frame, request.confidence_threshold,
+                                   request.iou_threshold, settings.ROADSENSE_DEVICE,
+                                   detailed=request.detailed or request.grid, grid=request.grid)
+    rows = [dict(box, id=str(uuid.uuid4()), frame_index=index, timestamp_seconds=timestamp,
+                 track_id=None) for box in candidates]
+    matches = tracker.update(frame_number=index, timestamp_seconds=timestamp, detections=rows,
+                             session_id=sid, model_sha256=sha, frame_shape=frame.shape[:2])
+    for match in matches:
+        rows[match.detection_index]["track_id"] = match.track_id
+    # Capture from the actual source frame before drawing anything. Never index
+    # a compact list of sampled images by a (possibly very large) source index.
+    if request.apply_privacy_mask:
+        strip = frame[:max(1, int(frame.shape[0] * .12))]
+        strip[:] = cv2.GaussianBlur(strip, (31, 31), 0)
+    for row in rows:
+        bbox = tuple(row[key] for key in ("x_min", "y_min", "x_max", "y_max"))
+        crop = extract_evidence_crop(frame, bbox)
+        if not crop:
+            raise RuntimeError("Cannot encode road-event evidence")
+        (folder / (row["id"] + ".jpg")).write_bytes(crop)
+    encoder.add(index, timestamp, frame, rows)
+    return rows
+
+
+def _finish(encoder, folder, count):
+    path = encoder.finish()
+    info = inspect_media_file(path, base_dir=folder)
+    if info.video_codec != "h264" or info.frame_count != count or not count:
+        raise RuntimeError("Encoded replay failed frame count or codec verification")
+    return file_digest(path), path.stat().st_size
 
 
 async def process_video_session(session_id: str, request: SessionProcessRequest) -> None:
-    """Asynchronous background pipeline to inspect, track, fuse, and encode drive sessions."""
-    session_dir = settings.session_dir / session_id
-    raw_video_path = session_dir / "raw_video.mp4"
-    evidence_dir = session_dir / "evidence"
-    evidence_dir.mkdir(parents=True, exist_ok=True)
-
-    start_time = time.monotonic()
-    CANCELLED_SESSIONS.discard(session_id)
-
+    sid = session_id
+    start = time.monotonic()
     async with async_session_factory() as db:
-        stmt = select(DriveSession).where(DriveSession.id == session_id)
-        result = await db.execute(stmt)
-        session = result.scalar_one_or_none()
-        if not session:
-            logger.error("Session not found for processing", extra={"session_id": session_id})
-            return
-
         try:
-            # 1. Validating Stage with FFprobe
-            session.processing_state = "validating"
-            await db.commit()
-            await ws_manager.broadcast_progress(
-                session_id,
-                SessionProgressEvent(
-                    session_id=session_id,
-                    stage="validating",
-                    message="Validating media container, rotation, and codecs with ffprobe...",
-                ),
-            )
-
-            media_meta = inspect_media_file(
-                raw_video_path,
-                base_dir=settings.session_dir,
-            )
-
-            session.source_width = media_meta.width
-            session.source_height = media_meta.height
-            session.source_fps = media_meta.avg_fps
-            session.total_source_frames = media_meta.frame_count
-            session.source_duration_seconds = media_meta.duration_seconds
-            session.media_metadata = media_meta.to_dict()
-            await db.commit()
-
-            # 2. Model & Tracker Setup
-            model, model_info = get_verified_model()
-            tracker_cfg_path = Path("configs/tracking/bytetrack_default.yaml")
-            tracker_cfg = load_bytetrack_config(tracker_cfg_path)
-            tracker = ByteTrackAdapter(tracker_cfg)
-
-            frame_opts = FrameProcessingOptions(
-                target_fps=request.sampling_fps,
-                max_duration_seconds=request.window_duration_seconds,
-                max_frames=request.max_frames,
-                start_seconds=request.window_start_seconds,
-                apply_privacy_mask=request.apply_privacy_mask,
-                confidence_display_threshold=request.confidence_threshold,
-            )
-
-            # 3. Decoding, Detecting & Tracking Stream
-            session.processing_state = "detecting"
-            await db.commit()
-
-            annotated_frames: List[np.ndarray] = []
-            all_raw_detections: List[Dict[str, Any]] = []
-            total_detections_count = 0
-            frames_with_detections = 0
-            processed_frames_count = 0
-
-            for frame_idx, timestamp_sec, frame_bgr in stream_video_frames(raw_video_path, media_meta, frame_opts):
-                if is_session_cancelled(session_id):
-                    session.processing_state = "cancelled"
-                    session.error_message = "Processing cancelled by operator."
-                    await db.commit()
-                    await ws_manager.broadcast_progress(
-                        session_id,
-                        SessionProgressEvent(
-                            session_id=session_id,
-                            stage="cancelled",
-                            message="Processing cancelled by operator.",
-                        ),
-                    )
+            async with _pipeline:
+                if not await transition(db, sid, ("reserved",), "validating"):
                     return
+                await notify(sid, "validating", "Checking the clip and model")
+                session = await db.get(DriveSession, sid)
+                directory = settings.session_dir / sid
+                source = directory / "raw_video.mp4"
+                if directory.is_symlink() or source.is_symlink() or not source.is_file():
+                    raise RuntimeError("Drive source unavailable")
+                if await asyncio.to_thread(file_digest, source) != session.source_hash:
+                    raise RuntimeError("Drive source changed since upload")
+                media = await asyncio.to_thread(inspect_media_file, source, base_dir=settings.session_dir)
+                rate = min(media.avg_fps, request.sampling_fps)
+                seconds = min(media.duration_seconds - request.window_start_seconds, request.window_duration_seconds)
+                if seconds <= 0:
+                    raise ValueError("Selected window starts beyond the video")
+                expected = min(request.max_frames, math.ceil(seconds * rate))
+                model, info = await asyncio.to_thread(get_verified_model)
+                cfg = load_bytetrack_config(REPO_ROOT / "configs/tracking/bytetrack_default.yaml")
+                tracker = ByteTrackAdapter(cfg, frame_rate=rate)
+                opts = FrameProcessingOptions(target_fps=rate, start_seconds=request.window_start_seconds,
+                    max_duration_seconds=seconds, max_frames=request.max_frames)
+                if not await transition(db, sid, ("validating",), "detecting",
+                        source_width=media.width, source_height=media.height, source_fps=media.avg_fps,
+                        total_source_frames=media.frame_count, source_duration_seconds=media.duration_seconds,
+                        media_metadata=media.to_dict()):
+                    return
+                frames = stream_video_frames(source, media, opts)
+                rows, frame_times = [], []
+                with tempfile.TemporaryDirectory(prefix=".drive-", dir=directory) as temp:
+                    folder = Path(temp)
+                    encoder = None
+                    try:
+                        while (sample := await asyncio.to_thread(next, frames, None)) is not None:
+                            if encoder is None:
+                                height, width = sample[2].shape[:2]
+                                encoder = FFmpegStreamEncoder(folder / "annotated_replay.mp4", width, height, rate)
+                                # Limit the life of low-score grid estimates in crowded scenes.
+                                replay = ReplayMarkers(encoder, request.confidence_threshold,
+                                                       max_age=.24 if request.grid else .65)
+                            chunk = await asyncio.to_thread(_sample, model, tracker, sid, info.checkpoint_sha256,
+                                                           sample, request, folder, replay)
+                            rows.extend(chunk)
+                            frame_times.append(sample[1])
+                            n = len(frame_times)
+                            if n == 1 or n % 5 == 0:
+                                if not await transition(db, sid, ("detecting",), "detecting",
+                                        sampled_frames_count=n, total_detections_count=len(rows)):
+                                    return
+                                await notify(sid, "detecting", f"Inspected {n} frames", processed_frames=n,
+                                             total_frames=expected, detections_found=len(rows),
+                                             percentage=min(90, 90*n/expected))
+                        if encoder is None:
+                            raise RuntimeError("No frames decoded for this window")
+                        if not await transition(db, sid, ("detecting",), "encoding"):
+                            return
+                        await notify(sid, "encoding", "Checking replay and preparing evidence", percentage=95)
+                        await asyncio.to_thread(replay.finish)
+                        digest, size = await asyncio.to_thread(_finish, encoder, folder, len(frame_times))
+                    finally:
+                        frames.close()
+                        if encoder is not None:
+                            await asyncio.to_thread(encoder.cleanup)
 
-                processed_frames_count += 1
-
-                # Execute YOLO model inference on frame copy
-                results = model.predict(
-                    source=frame_bgr.copy(),
-                    conf=request.confidence_threshold,
-                    iou=request.iou_threshold,
-                    imgsz=640,
-                    device=settings.ROADSENSE_DEVICE,
-                    verbose=False,
-                )
-
-                frame_dets: List[Dict[str, Any]] = []
-                if results and len(results) > 0 and results[0].boxes is not None:
-                    boxes = results[0].boxes
-                    for box in boxes:
-                        coords = box.xyxy[0].tolist()
-                        conf = float(box.conf[0].item())
-                        cls_id = int(box.cls[0].item())
-
-                        det_record = {
-                            "frame_index": frame_idx,
-                            "timestamp_seconds": timestamp_sec,
-                            "confidence": conf,
-                            "class_id": cls_id,
-                            "x_min": float(coords[0]),
-                            "y_min": float(coords[1]),
-                            "x_max": float(coords[2]),
-                            "y_max": float(coords[3]),
-                        }
-                        frame_dets.append(det_record)
-
-                if frame_dets:
-                    frames_with_detections += 1
-                    total_detections_count += len(frame_dets)
-
-                # ByteTrack association
-                observations = tracker.update(
-                    frame_number=frame_idx,
-                    timestamp_seconds=timestamp_sec,
-                    detections=frame_dets,
-                    session_id=session_id,
-                    model_sha256=model_info.checkpoint_sha256,
-                    frame_shape=frame_bgr.shape[:2],
-                )
-
-                # Link track IDs back to detections
-                for det in frame_dets:
-                    # Match observation with detection
-                    matched_obs = next(
-                        (o for o in observations if abs(o.confidence - det["confidence"]) < 1e-4),
-                        None,
-                    )
-                    if matched_obs:
-                        det["track_id"] = matched_obs.track_id
-                    else:
-                        det["track_id"] = None
-                    all_raw_detections.append(det)
-
-                # Render green overlays
-                annotated = render_detection_overlays(
-                    frame_bgr,
-                    frame_dets,
-                    frame_index=frame_idx,
-                    timestamp_seconds=timestamp_sec,
-                    confidence_threshold=request.confidence_threshold,
-                    apply_privacy_mask=request.apply_privacy_mask,
-                )
-                annotated_frames.append(annotated)
-
-                # Periodic progress broadcast
-                if processed_frames_count % 5 == 0:
-                    pct = min(90.0, (processed_frames_count / max(1, request.max_frames)) * 90.0)
-                    await ws_manager.broadcast_progress(
-                        session_id,
-                        SessionProgressEvent(
-                            session_id=session_id,
-                            stage="detecting",
-                            processed_frames=processed_frames_count,
-                            total_frames=request.max_frames,
-                            percentage=pct,
-                            detections_found=total_detections_count,
-                            message=f"Processed frame {processed_frames_count} ({total_detections_count} candidates tracked)...",
-                        ),
-                    )
-                    await asyncio.sleep(0)  # Yield to event loop
-
-            session.sampled_frames_count = processed_frames_count
-            session.frames_with_detections = frames_with_detections
-            session.total_detections_count = total_detections_count
-            await db.commit()
-
-            # 4. Road Event Fusion
-            session.processing_state = "fusing_events"
-            await db.commit()
-            await ws_manager.broadcast_progress(
-                session_id,
-                SessionProgressEvent(
-                    session_id=session_id,
-                    stage="fusing_events",
-                    processed_frames=processed_frames_count,
-                    total_frames=processed_frames_count,
-                    percentage=92.0,
-                    message="Consolidating ByteTrack tracks into Road Event review queue...",
-                ),
-            )
-
-            # Persist raw detections in DB
-            db_detections: List[RawDetection] = []
-            for d in all_raw_detections:
-                raw_det = RawDetection(
-                    session_id=session_id,
-                    frame_index=d["frame_index"],
-                    timestamp_seconds=d["timestamp_seconds"],
-                    confidence=d["confidence"],
-                    class_id=d["class_id"],
-                    track_id=d.get("track_id"),
-                    x_min=d["x_min"],
-                    y_min=d["y_min"],
-                    x_max=d["x_max"],
-                    y_max=d["y_max"],
-                )
-                db.add(raw_det)
-                db_detections.append(raw_det)
-
-            await db.flush()
-
-            # Convert stable tracks and detections to Road Events
-            stable_tracks = tracker.get_stable_tracks()
-            if stable_tracks:
-                proposed_events = fuse_tracks_into_road_events(
-                    stable_tracks,
-                    min_confidence=request.confidence_threshold,
-                )
-            else:
-                detection_candidates = [
-                    DetectionCandidate(
-                        id=rd.id,
-                        frame_index=rd.frame_index,
-                        timestamp_seconds=rd.timestamp_seconds,
-                        confidence=rd.confidence,
-                        x_min=rd.x_min,
-                        y_min=rd.y_min,
-                        x_max=rd.x_max,
-                        y_max=rd.y_max,
-                        track_id=rd.track_id,
-                    )
-                    for rd in db_detections
-                ]
-                proposed_events = cluster_detections_into_road_events(
-                    detection_candidates,
-                    max_time_gap_seconds=1.5,
-                    min_iou=0.15,
-                )
-
-            for prop in proposed_events:
-                # Extract representative crop if frame is available
-                evidence_crop_rel_path = None
-                if annotated_frames and 0 <= prop.first_frame_index < len(annotated_frames):
-                    crop_frame = annotated_frames[min(prop.first_frame_index, len(annotated_frames) - 1)]
-                    rep_box = (
-                        prop.representative_bbox["x_min"],
-                        prop.representative_bbox["y_min"],
-                        prop.representative_bbox["x_max"],
-                        prop.representative_bbox["y_max"],
-                    )
-                    crop_bytes = extract_evidence_crop(crop_frame, rep_box)
-                    if crop_bytes:
-                        crop_filename = f"event_{prop.track_id or prop.first_frame_index}.jpg"
-                        crop_dest = evidence_dir / crop_filename
-                        crop_dest.write_bytes(crop_bytes)
-                        evidence_crop_rel_path = f"sessions/{session_id}/evidence/{crop_filename}"
-
-                road_event = RoadEvent(
-                    session_id=session_id,
-                    first_seen_seconds=prop.first_seen_seconds,
-                    last_seen_seconds=prop.last_seen_seconds,
-                    first_frame_index=prop.first_frame_index,
-                    last_frame_index=prop.last_frame_index,
-                    track_id=prop.track_id,
-                    representative_detection_id=prop.representative_detection_id,
-                    representative_confidence=prop.representative_confidence,
-                    representative_bbox=prop.representative_bbox,
-                    support_count=prop.support_count,
-                    evidence_crop_path=evidence_crop_rel_path,
-                    review_status="PENDING_REVIEW",
-                )
-                db.add(road_event)
-                await db.flush()
-
-                # Link raw detections
-                for raw_det in db_detections:
-                    if prop.track_id is not None and raw_det.track_id == prop.track_id:
-                        raw_det.road_event_id = road_event.id
-
-            # 5. FFmpeg Encoding Stage
-            session.processing_state = "encoding"
-            await db.commit()
-            await ws_manager.broadcast_progress(
-                session_id,
-                SessionProgressEvent(
-                    session_id=session_id,
-                    stage="encoding",
-                    processed_frames=processed_frames_count,
-                    total_frames=processed_frames_count,
-                    percentage=95.0,
-                    message="Encoding H.264/yuv420p browser-compatible MP4 with FFmpeg...",
-                ),
-            )
-
-            annotated_mp4_path = session_dir / "annotated_replay.mp4"
-            if annotated_frames:
-                encoding_res = encode_frames_to_mp4(
-                    annotated_frames,
-                    annotated_mp4_path,
-                    fps=request.sampling_fps,
-                    source_audio_path=raw_video_path if media_meta.has_audio else None,
-                )
-            else:
-                annotated_mp4_path.write_bytes(b"")
-                encoding_res = None
-
-            # Create report zip bundle
-            report_zip_path = session_dir / "report.zip"
-            import zipfile
-            with zipfile.ZipFile(report_zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-                if annotated_mp4_path.is_file() and annotated_mp4_path.stat().st_size > 0:
-                    z.write(annotated_mp4_path, arcname="annotated_replay.mp4")
-                summary_data = {
-                    "session_id": session_id,
-                    "filename": session.source_filename,
-                    "processed_at": datetime.now(timezone.utc).isoformat(),
-                    "total_detections": total_detections_count,
-                    "road_events_count": len(proposed_events),
-                    "model_sha256": model_info.checkpoint_sha256,
-                    "tracker_sha256": tracker_cfg.config_sha256,
-                }
-                z.writestr("session_summary.json", json.dumps(summary_data, indent=2))
-
-            # Record Artifacts
-            raw_art = Artifact(
-                session_id=session_id,
-                artifact_type="raw_video",
-                relative_path=f"sessions/{session_id}/raw_video.mp4",
-                sha256=_compute_file_sha256(raw_video_path),
-                file_size_bytes=raw_video_path.stat().st_size,
-            )
-            zip_art = Artifact(
-                session_id=session_id,
-                artifact_type="report_zip",
-                relative_path=f"sessions/{session_id}/report.zip",
-                sha256=_compute_file_sha256(report_zip_path),
-                file_size_bytes=report_zip_path.stat().st_size,
-            )
-            annotated_art = Artifact(
-                session_id=session_id,
-                artifact_type="annotated_video",
-                relative_path=f"sessions/{session_id}/annotated_replay.mp4",
-                sha256=_compute_file_sha256(annotated_mp4_path) if annotated_mp4_path.exists() else "",
-                file_size_bytes=annotated_mp4_path.stat().st_size if annotated_mp4_path.exists() else 0,
-            )
-            db.add_all([raw_art, zip_art, annotated_art])
-
-            # 6. Complete Session
-            elapsed = time.monotonic() - start_time
-            session.processing_state = "complete"
-            session.completed_at = datetime.now(timezone.utc)
-            session.processing_duration_seconds = elapsed
-            session.model_provenance = {
-                "run_id": model_info.run_id,
-                "checkpoint_sha256": model_info.checkpoint_sha256,
-                "tracker_sha256": tracker_cfg.config_sha256,
-                "git_sha": model_info.git_sha,
-                "device": settings.ROADSENSE_DEVICE,
-                "confidence_threshold": request.confidence_threshold,
-                "iou_threshold": request.iou_threshold,
-                "privacy_masked": request.apply_privacy_mask,
-            }
-
-            await db.commit()
-
-            await ws_manager.broadcast_progress(
-                session_id,
-                SessionProgressEvent(
-                    session_id=session_id,
-                    stage="complete",
-                    processed_frames=processed_frames_count,
-                    total_frames=processed_frames_count,
-                    percentage=100.0,
-                    detections_found=total_detections_count,
-                    message=f"Processing complete: {total_detections_count} candidate observations grouped into {len(proposed_events)} road event(s).",
-                ),
-            )
-
+                    # Tracked and unmatched observations go through the same grouping pass.
+                    proposals = cluster_detections_into_road_events([DetectionCandidate(**d) for d in rows])
+                    membership = {}
+                    events = []
+                    evidence = directory / "evidence"
+                    evidence.mkdir(exist_ok=False)
+                    for proposal in proposals:
+                        eid = str(uuid.uuid4())
+                        crop_id = proposal.representative_detection_id
+                        os.replace(folder / f"{crop_id}.jpg", evidence / f"{eid}.jpg")
+                        events.append(RoadEvent(id=eid, session_id=sid,
+                            evidence_crop_path=f"sessions/{sid}/evidence/{eid}.jpg",
+                            **proposal.model_dump(exclude={"detections"})))
+                        membership.update({d.id: eid for d in proposal.detections})
+                    provenance = dict(run_id=info.run_id, checkpoint_sha256=info.checkpoint_sha256,
+                        tracker_sha256=cfg.config_sha256, git_sha=info.git_sha, device=settings.ROADSENSE_DEVICE,
+                        confidence_threshold=request.confidence_threshold, iou_threshold=request.iou_threshold,
+                        privacy_masked=request.apply_privacy_mask, sample_times=frame_times, replay_fps=rate,
+                        window_start_seconds=request.window_start_seconds, request=request.model_dump(),
+                        proposal_filter="wide_low_score_v1" if request.detailed or request.grid else None,
+                        overlay_version=2, marked_frames=replay.visible_frames,
+                        motion_frames=replay.motion_frames, marker_counts=replay.display_counts,
+                        motion_max_seconds=replay.max_age,
+                        views=(["square", "luminance", "mirror"] if request.detailed or request.grid else ["native"]),
+                        grid="overlap_2x2_v1" if request.grid else None,
+                        tracked_count=sum(d["track_id"] is not None for d in rows), candidate_events=len(events))
+                    # Cancellation and publication race on the same DB row. Only the
+                    # winning transaction may make evidence available for download.
+                    result = await db.execute(update(DriveSession).where(
+                        DriveSession.id == sid, DriveSession.processing_state == "encoding"
+                    ).values(processing_state="complete", sampled_frames_count=len(frame_times),
+                        frames_with_detections=len({d["frame_index"] for d in rows}),
+                        total_detections_count=len(rows), model_provenance=provenance,
+                        completed_at=datetime.now(timezone.utc), processing_duration_seconds=time.monotonic()-start))
+                    if result.rowcount != 1:
+                        await db.rollback()
+                        return
+                    # Read the track only now, holding the write lock, so one uploaded during processing counts.
+                    track = gt.points_from_json(await db.scalar(
+                        select(DriveSession.route_telemetry).where(DriveSession.id == sid)))
+                    for road_event in events:
+                        position = gt.locate(track, gt.event_time(road_event.first_seen_seconds,
+                                                                  road_event.last_seen_seconds))
+                        if position:
+                            road_event.latitude, road_event.longitude = position
+                    db.add_all(events)
+                    await db.flush()
+                    db.add_all(RawDetection(**row, session_id=sid, road_event_id=membership[row["id"]])
+                               for row in rows)
+                    db.add(Artifact(session_id=sid, artifact_type="annotated_video",
+                        relative_path=f"sessions/{sid}/annotated_replay.mp4", sha256=digest, file_size_bytes=size))
+                    os.replace(folder / "annotated_replay.mp4", directory / "annotated_replay.mp4")
+                    await db.commit()
+                    await notify(sid, "complete", f"{len(events)} candidates for review", percentage=100,
+                        processed_frames=len(frame_times), total_frames=len(frame_times), detections_found=len(rows))
         except Exception as exc:
-            logger.exception("Error in video processing pipeline", extra={"session_id": session_id})
-            session.processing_state = "failed"
-            session.error_message = str(exc)
-            await db.commit()
-
-            await ws_manager.broadcast_progress(
-                session_id,
-                SessionProgressEvent(
-                    session_id=session_id,
-                    stage="failed",
-                    message=f"Processing failed: {exc}",
-                ),
-            )
+            await db.rollback()
+            logger.exception("Drive processing failed", extra={"session_id": sid})
+            reason = str(exc).replace(str(settings.session_dir), "[session storage]")[:500]
+            if await transition(db, sid, ACTIVE, "failed", error_message=reason,
+                                completed_at=datetime.now(timezone.utc)):
+                await notify(sid, "failed", reason)

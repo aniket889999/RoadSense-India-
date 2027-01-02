@@ -41,6 +41,7 @@ interface CameraStabilityPanelProps {
   hasReferenceImage: boolean;
   activeLayoutId?: string | null;
   onCalibrationInvalidated?: () => void;
+  onGateChange?: () => void;
 }
 
 export function CameraStabilityPanel({
@@ -49,6 +50,7 @@ export function CameraStabilityPanel({
   hasReferenceImage,
   activeLayoutId,
   onCalibrationInvalidated,
+  onGateChange,
 }: CameraStabilityPanelProps) {
   const [gate, setGate] = useState<CameraOperationalGate | null>(null);
   const [assessments, setAssessments] = useState<StabilityAssessment[]>([]);
@@ -130,6 +132,7 @@ export function CameraStabilityPanel({
               listCameraStabilityAuditEvents(cameraId).catch(() => []),
             ]);
             setGate(gateRes);
+            onGateChange?.();
             setAuditEvents(auditsRes);
           }
         }

@@ -1,6 +1,8 @@
 """Integration tests for Drive Sessions and Review APIs."""
 
 import io
+from pathlib import Path
+
 import pytest
 from services.api.app.models.entities import DriveSession, RoadEvent
 
@@ -18,7 +20,7 @@ async def test_upload_rejects_invalid_file(client):
 
 
 @pytest.mark.asyncio
-async def test_upload_valid_container_header(client):
+async def test_upload_valid_container_header(client, api_storage):
     # Valid MP4 ftyp container header
     mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 100
     file_obj = io.BytesIO(mp4_bytes)
@@ -32,6 +34,8 @@ async def test_upload_valid_container_header(client):
     assert "id" in data
     assert data["source_filename"] == "dashcam_sample.mp4"
     assert data["processing_state"] == "queued"
+    upload = Path(api_storage["ROADSENSE_SESSION_STORAGE"]) / data["id"] / "raw_video.mp4"
+    assert upload.read_bytes() == mp4_bytes
 
 
 @pytest.mark.asyncio
@@ -113,3 +117,38 @@ async def test_live_camera_boundary(client):
     data = response.json()
     assert data["status"] == "not_connected"
     assert data["supported"] is False
+
+
+@pytest.mark.asyncio
+async def test_drive_reservation_cancel_and_independent_rerun(client, monkeypatch):
+    from services.api.app.routers import sessions
+
+    starts = []
+
+    async def queued_worker(sid, options):
+        starts.append((sid, options))
+
+    monkeypatch.setattr(sessions, "process_video_session", queued_worker)
+    container = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + bytes(100)
+    result = await client.post("/api/v1/sessions/upload", files={"file": ("drive.mp4", container, "video/mp4")})
+    path = "/api/v1/sessions/" + result.json()["id"]
+    assert (await client.post(path + "/process", json={})).status_code == 202
+    assert (await client.post(path + "/process", json={})).status_code == 409
+    assert (await client.delete(path)).status_code == 409
+    assert (await client.post(path + "/cancel")).status_code == 200
+    assert (await client.post(path + "/cancel")).status_code == 200
+    assert (await client.get(path)).json()["processing_state"] == "cancelled"
+    rerun = await client.post(path + "/rerun", json={"confidence_threshold": .1})
+    assert rerun.status_code == 202
+    assert len(starts) == 2 and rerun.json()["session_id"] != result.json()["id"]
+    assert starts[-1][1].confidence_threshold == .1
+    assert (await client.get(path)).json()["processing_state"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_live_frame_rejects_bad_input_before_model_load(client):
+    path = "/api/v1/live/frame"
+    assert (await client.post(path, content=b"hello")).status_code == 415
+    headers = {"content-type": "image/jpeg"}
+    assert (await client.post(path, content=b"broken", headers=headers)).status_code == 400
+    assert (await client.post(path, content=bytes(2**21 + 1), headers=headers)).status_code == 413

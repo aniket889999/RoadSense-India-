@@ -213,6 +213,7 @@ class TemporalBayTracker:
         timestamp_sec: float,
         best_evidence: Optional[BayOccupancyEvidence],
         is_tracker_healthy: bool = True,
+        view_blocked: bool = False,
     ) -> Tuple[BayStateSummary, Optional[OccupancyTimelineEntry]]:
         """
         Ingest the best geometric evidence for the current frame and update state machine.
@@ -302,6 +303,27 @@ class TemporalBayTracker:
                         confidence=self.confidence,
                         contributing_track_ids=list(self.contributing_track_ids),
                     )
+        elif view_blocked:
+            # Something large is in front of the bay, so this frame says nothing about
+            # whether it is empty: never count it toward VACANT.
+            self.consecutive_occupied_evidence = 0
+            self.consecutive_vacant_evidence = 0
+            self.dropout_frames_count = 0
+            if self.current_state != OccupancyState.OCCLUDED:
+                self.current_state = OccupancyState.OCCLUDED
+                self.last_transition_frame = frame_idx
+                self.last_transition_timestamp = timestamp_sec
+                timeline_entry = OccupancyTimelineEntry(
+                    frame_index=frame_idx,
+                    timestamp_seconds=timestamp_sec,
+                    bay_id=self.bay_id,
+                    operator_label=self.operator_label,
+                    previous_state=prev_state,
+                    new_state=OccupancyState.OCCLUDED,
+                    trigger_reason="View of the bay is blocked by a vehicle that is not parked in it",
+                    confidence=self.confidence,
+                    contributing_track_ids=list(self.contributing_track_ids),
+                )
         else:
             # No occupied evidence in this frame
             if self.current_state == OccupancyState.OCCUPIED:
@@ -440,9 +462,12 @@ class ParkingOccupancyEngine:
             # Find best overlapping vehicle detection for this bay
             best_evidence: Optional[BayOccupancyEvidence] = None
             max_score = -1.0
+            view_blocked = False
 
             for det in det_list:
                 ev = calculate_bay_vehicle_overlap(bay_poly, det, self.config.scoring)
+                if not ev.is_instant_evidence_occupied and ev.bay_coverage_ratio >= self.config.scoring.high_coverage_threshold:
+                    view_blocked = True
                 # Score combines coverage, vehicle overlap, and confidence
                 score = (ev.bay_coverage_ratio * 0.5) + (ev.vehicle_overlap_ratio * 0.3) + (ev.max_confidence * 0.2)
                 if ev.is_center_inside:
@@ -457,6 +482,7 @@ class ParkingOccupancyEngine:
                 timestamp_sec=timestamp_sec,
                 best_evidence=best_evidence,
                 is_tracker_healthy=is_tracker_healthy,
+                view_blocked=view_blocked,
             )
             bay_summaries[bay_id] = summary
             if timeline_entry:

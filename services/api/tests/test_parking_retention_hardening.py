@@ -17,7 +17,6 @@ import pytest
 from sqlalchemy import select
 
 from services.api.app.core.config import settings
-from services.api.app.db.session import async_session_factory, get_db
 from services.api.app.main import app
 from services.api.app.models.entities import (
     Camera,
@@ -39,7 +38,7 @@ from src.parking.video_annotator import ParkingVideoAnnotator
 
 
 @pytest.mark.anyio
-async def test_summary_artifact_download_and_sha_integrity(tmp_path, monkeypatch):
+async def test_summary_artifact_download_and_sha_integrity(tmp_path, monkeypatch, session_factory):
     """Requirement A: Real COMPLETE-job download test verifying returned bytes and SHA-256 against manifest."""
     fake_media = tmp_path / "media_root"
     fake_media.mkdir(parents=True)
@@ -84,7 +83,7 @@ async def test_summary_artifact_download_and_sha_integrity(tmp_path, monkeypatch
         res_cam = await client.post(f"/api/v1/sites/{site_id}/cameras", json={"name": "Summ Cam"})
         camera_id = res_cam.json()["id"]
 
-        async with async_session_factory() as session:
+        async with session_factory() as session:
             job = ParkingOccupancyJob(
                 id=job_id,
                 camera_id=camera_id,
@@ -170,8 +169,8 @@ def test_visual_overlay_exact_and_decoded_color_measurements(tmp_path):
     annotator = ParkingVideoAnnotator(render_cfg)
 
     # 1. Exact raw configured colors
-    assert render_cfg.occupied_color_bgr == [0, 0, 255]    # Red
-    assert render_cfg.vacant_color_bgr == [0, 255, 0]      # Green
+    assert render_cfg.occupied_color_bgr == [0, 255, 0]    # Green
+    assert render_cfg.vacant_color_bgr == [0, 0, 255]      # Red
     assert render_cfg.occluded_color_bgr == [0, 165, 255]  # Amber/Orange
     assert render_cfg.unknown_color_bgr == [128, 128, 128] # Grey
 
@@ -200,18 +199,18 @@ def test_visual_overlay_exact_and_decoded_color_measurements(tmp_path):
     )
 
     # Measure BGR in interior regions
-    b1_mean = np.mean(rendered[100:300, 70:230], axis=(0, 1)) # Red OCCUPIED
-    assert b1_mean[2] > b1_mean[0] # R > B
+    b1_mean = np.mean(rendered[100:300, 70:230], axis=(0, 1)) # Green OCCUPIED
+    assert b1_mean[1] > b1_mean[0] # G > B
 
-    b2_mean = np.mean(rendered[100:300, 320:480], axis=(0, 1)) # Green VACANT
-    assert b2_mean[1] > b2_mean[0] # G > B
+    b2_mean = np.mean(rendered[100:300, 320:480], axis=(0, 1)) # Red VACANT
+    assert b2_mean[2] > b2_mean[0] # R > B
 
     b3_mean = np.mean(rendered[100:300, 570:730], axis=(0, 1)) # Amber OCCLUDED
     assert b3_mean[2] > b3_mean[0] and b3_mean[1] > b3_mean[0] # R>B and G>B
 
 
 @pytest.mark.anyio
-async def test_fail_closed_retention_deletion_happy_path(tmp_path, monkeypatch):
+async def test_fail_closed_retention_deletion_happy_path(tmp_path, monkeypatch, session_factory):
     """Requirement D: Fail-closed deletion with structured body, quarantine, audit record, and tombstone."""
     fake_media = tmp_path / "media_root"
     fake_media.mkdir(parents=True)
@@ -233,7 +232,7 @@ async def test_fail_closed_retention_deletion_happy_path(tmp_path, monkeypatch):
         camera_id = res_cam.json()["id"]
 
         # Insert a COMPLETE job directly into DB
-        async with async_session_factory() as session:
+        async with session_factory() as session:
             job = ParkingOccupancyJob(
                 id=job_id,
                 camera_id=camera_id,
@@ -273,7 +272,7 @@ async def test_fail_closed_retention_deletion_happy_path(tmp_path, monkeypatch):
         assert len(quarantines) == 0
 
         # Verify DB tombstone and audit record
-        async with async_session_factory() as session:
+        async with session_factory() as session:
             res_j = await session.execute(select(ParkingOccupancyJob).where(ParkingOccupancyJob.id == job_id))
             job_db = res_j.scalar_one()
             assert job_db.status == "DELETED"
@@ -290,7 +289,7 @@ async def test_fail_closed_retention_deletion_happy_path(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_retention_deletion_rejects_active_states(tmp_path, monkeypatch):
+async def test_retention_deletion_rejects_active_states(tmp_path, monkeypatch, session_factory):
     """Requirement D.3: Reject active non-terminal statuses with 409 Conflict."""
     fake_media = tmp_path / "media_root"
     fake_media.mkdir(parents=True)
@@ -316,7 +315,7 @@ async def test_retention_deletion_rejects_active_states(tmp_path, monkeypatch):
 
         for st in active_statuses:
             jid = str(uuid.uuid4())
-            async with async_session_factory() as session:
+            async with session_factory() as session:
                 job = ParkingOccupancyJob(
                     id=jid,
                     camera_id=camera_id,
@@ -341,7 +340,7 @@ async def test_retention_deletion_rejects_active_states(tmp_path, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_retention_deletion_concurrency_mismatch_and_repeated_deletion(tmp_path, monkeypatch):
+async def test_retention_deletion_concurrency_mismatch_and_repeated_deletion(tmp_path, monkeypatch, session_factory):
     """Requirement D: Reject on status mismatch CAS and repeated deletion requests."""
     fake_media = tmp_path / "media_root"
     fake_media.mkdir(parents=True)
@@ -355,7 +354,7 @@ async def test_retention_deletion_concurrency_mismatch_and_repeated_deletion(tmp
         camera_id = res_cam.json()["id"]
 
         jid = str(uuid.uuid4())
-        async with async_session_factory() as session:
+        async with session_factory() as session:
             job = ParkingOccupancyJob(
                 id=jid,
                 camera_id=camera_id,
@@ -408,7 +407,7 @@ async def test_retention_deletion_concurrency_mismatch_and_repeated_deletion(tmp
 
 
 @pytest.mark.anyio
-async def test_retention_deletion_rejects_symlinked_job_directory(tmp_path, monkeypatch):
+async def test_retention_deletion_rejects_symlinked_job_directory(tmp_path, monkeypatch, session_factory):
     """Requirement D.6: Reject symlinked job directory or parent."""
     fake_media = tmp_path / "media_root"
     fake_media.mkdir(parents=True)
@@ -430,7 +429,7 @@ async def test_retention_deletion_rejects_symlinked_job_directory(tmp_path, monk
         res_cam = await client.post(f"/api/v1/sites/{site_id}/cameras", json={"name": "Symlink Cam"})
         camera_id = res_cam.json()["id"]
 
-        async with async_session_factory() as session:
+        async with session_factory() as session:
             job = ParkingOccupancyJob(
                 id=job_id,
                 camera_id=camera_id,

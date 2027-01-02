@@ -1,0 +1,27 @@
+# Tiny CPU run that proves saving, interruption and resume. Its model is not used.
+run_id: anpr_rec_resume_check_cpu
+data:
+  train: {count: 64, seed: 101}
+  val: {count: 32, seed: 202}      # picks the checkpoint; synthetic, never reported as real
+  holdout: {count: 32, seed: 303}  # sanity check after training
+paddleocr:
+  version: v3.8.0
+  config: configs/rec/PP-OCRv4/en_PP-OCRv4_mobile_rec.yml
+  pretrained: en_PP-OCRv4_mobile_rec_pretrained
+  pretrained_sha256: d44bb3a571b719cfd8ac2949ecc8a5777107ced0a00b98808ab5112b74ee8a46
+overrides:
+  Global.seed: 101
+  Global.log_smooth_window: 1       # log each step, not a 20-step median
+  Global.distributed: false
+  Optimizer.lr.learning_rate: 0.0001
+  Optimizer.lr.warmup_epoch: 0
+  Global.epoch_num: 3
+  Global.save_epoch_step: 1
+  Global.print_batch_step: 1
+  Global.eval_batch_step: [0, 8]
+  Global.use_gpu: false
+  Train.sampler.first_bs: 8
+  Train.loader.batch_size_per_card: 8
+  Train.loader.num_workers: 0
+  Eval.loader.batch_size_per_card: 8
+  Eval.loader.num_workers: 0

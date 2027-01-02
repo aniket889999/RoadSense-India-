@@ -30,6 +30,8 @@ class OcrRead:
     raw_text: str
     confidence: float | None
     review_only: bool = False
+    # Set only when the opt-in two-line split produced raw_text: what the unsplit reader read.
+    whole_crop_raw_text: str | None = None
 
 
 class PlateDetector(Protocol):
@@ -50,3 +52,5 @@ class AnprRuntime:
     recognizer: PlateRecognizer
     # Engine-specific acceptance threshold from a named policy; None keeps the service default.
     minimum_confidence: float | None = None
+    # Set by a named policy: no reading from this runtime may be accepted, whatever the engine.
+    review_only: bool = False

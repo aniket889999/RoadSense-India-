@@ -106,8 +106,8 @@ def test_visual_annotator_color_palette_and_overlays():
     annotator = ParkingVideoAnnotator(render_cfg)
 
     # Palette assertions in BGR
-    assert render_cfg.occupied_color_bgr == [0, 0, 255]    # Red
-    assert render_cfg.vacant_color_bgr == [0, 255, 0]      # Green
+    assert render_cfg.occupied_color_bgr == [0, 255, 0]    # Green
+    assert render_cfg.vacant_color_bgr == [0, 0, 255]      # Red
     assert render_cfg.occluded_color_bgr == [0, 165, 255]  # Amber/Orange
     assert render_cfg.unknown_color_bgr == [128, 128, 128] # Grey
 
@@ -163,12 +163,12 @@ def test_visual_annotator_color_palette_and_overlays():
     )
 
     assert rendered.shape == (720, 1280, 3)
-    # Check that pixels inside Bay 1 have high Red channel
+    # Check that pixels inside Bay 1 have high Green channel
     b1_center_pixel = rendered[200, 150]
-    assert b1_center_pixel[2] > b1_center_pixel[0]  # R > B in BGR
-    # Check that pixels inside Bay 2 have high Green channel
+    assert b1_center_pixel[1] > b1_center_pixel[0]  # G > B in BGR
+    # Check that pixels inside Bay 2 have high Red channel
     b2_center_pixel = rendered[200, 400]
-    assert b2_center_pixel[1] > b2_center_pixel[0]  # G > B in BGR
+    assert b2_center_pixel[2] > b2_center_pixel[0]  # R > B in BGR
 
 
 def test_deterministic_vehicle_detector_double():

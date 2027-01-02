@@ -269,8 +269,8 @@ async def test_temporal_evidence_production_validation_rejections():
 async def test_visual_four_color_quantitative_measurements():
     """
     Requirement 20-24: Test quantitative visual color measurements against unannotated source for all 4 states:
-    - OCCUPIED (Red dominance, R > B + margin, delta >= min_delta)
-    - VACANT (Green dominance, G > B + margin, delta >= min_delta)
+    - OCCUPIED (Green dominance, G > B + margin, delta >= min_delta)
+    - VACANT (Red dominance, R > B + margin, delta >= min_delta)
     - OCCLUDED (Amber dominance, R > B and G > B, delta >= min_delta)
     - UNKNOWN (Balanced Grey, delta >= min_delta)
     """
@@ -293,10 +293,10 @@ async def test_visual_four_color_quantitative_measurements():
 
     # Synthesize blended frame
     rendered_bgr = source_bgr.copy()
-    # B1 OCCUPIED (Red: [0, 0, 255], 35% alpha)
-    rendered_bgr[10:90, 10:90] = (0.65 * np.array([100, 100, 100]) + 0.35 * np.array([0, 0, 255])).astype(np.uint8)
-    # B2 VACANT (Green: [0, 255, 0], 25% alpha)
-    rendered_bgr[10:90, 110:190] = (0.75 * np.array([100, 100, 100]) + 0.25 * np.array([0, 255, 0])).astype(np.uint8)
+    # B1 OCCUPIED (Green: [0, 255, 0], 35% alpha)
+    rendered_bgr[10:90, 10:90] = (0.65 * np.array([100, 100, 100]) + 0.35 * np.array([0, 255, 0])).astype(np.uint8)
+    # B2 VACANT (Red: [0, 0, 255], 25% alpha)
+    rendered_bgr[10:90, 110:190] = (0.75 * np.array([100, 100, 100]) + 0.25 * np.array([0, 0, 255])).astype(np.uint8)
     # B3 OCCLUDED (Amber: [0, 165, 255], 30% alpha)
     rendered_bgr[10:90, 210:290] = (0.70 * np.array([100, 100, 100]) + 0.30 * np.array([0, 165, 255])).astype(np.uint8)
     # B4 UNKNOWN (Grey: [128, 128, 128], 50% alpha)
@@ -313,14 +313,14 @@ async def test_visual_four_color_quantitative_measurements():
     assert len(fails) == 0
     assert len(data) == 4
 
-    # B1 OCCUPIED: Red dominance verified
+    # B1 OCCUPIED: Green dominance verified
     assert data["B1"]["state"] == "OCCUPIED"
-    assert data["B1"]["rendered_bgr_mean"][2] > data["B1"]["rendered_bgr_mean"][0] + 12.0
+    assert data["B1"]["rendered_bgr_mean"][1] > data["B1"]["rendered_bgr_mean"][0] + 12.0
     assert data["B1"]["color_delta"] > 10.0
 
-    # B2 VACANT: Green dominance verified
+    # B2 VACANT: Red dominance verified
     assert data["B2"]["state"] == "VACANT"
-    assert data["B2"]["rendered_bgr_mean"][1] > data["B2"]["rendered_bgr_mean"][0] + 12.0
+    assert data["B2"]["rendered_bgr_mean"][2] > data["B2"]["rendered_bgr_mean"][0] + 12.0
     assert data["B2"]["color_delta"] > 10.0
 
     # B3 OCCLUDED: Amber dominance verified

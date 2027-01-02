@@ -1,7 +1,7 @@
 """Named automatic-acceptance policies for the local ANPR runtime.
 
-``review_only`` (default): RapidOCR scores are withheld and every non-empty reading needs
-human review.
+``review_only`` (default): every non-empty reading from every engine needs human review.
+RapidOCR scores are also withheld.
 
 ``rapidocr_gated_v1`` (opt-in): RapidOCR keeps its score and a reading is accepted
 (READ) only if ALL of these hold, using the existing decision rules in
@@ -39,8 +39,7 @@ def resolve_acceptance(engine: str, value: str | None) -> AcceptanceSettings:
     """Map an engine and policy name to recognizer/runtime settings; reject unsafe combinations."""
     policy = (value or REVIEW_ONLY).strip().lower()
     if policy == REVIEW_ONLY:
-        # RapidOCR stays review-only; EasyOCR keeps its historical 0.75 service threshold.
-        return AcceptanceSettings(policy, review_only=(engine == "rapidocr"), minimum_confidence=None)
+        return AcceptanceSettings(policy, review_only=True, minimum_confidence=None)
     if policy == RAPIDOCR_GATED_V1:
         if engine != "rapidocr":
             raise RuntimeUnavailable(f"{RAPIDOCR_GATED_V1} applies only to the rapidocr engine.")

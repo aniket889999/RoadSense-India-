@@ -64,6 +64,19 @@ def _compute_centroid_distance(box1: tuple[float, float, float, float], box2: tu
     return math.sqrt((c1_x - c2_x) ** 2 + (c1_y - c2_y) ** 2)
 
 
+def _box(d: "DetectionCandidate") -> tuple[float, float, float, float]:
+    return (d.x_min, d.y_min, d.x_max, d.y_max)
+
+
+def _continues(last: "DetectionCandidate", det: "DetectionCandidate", max_gap: float, min_iou: float,
+               max_distance: float) -> bool:
+    """Whether ``det`` can be the next sighting of the object last seen as ``last``."""
+    if det.frame_index <= last.frame_index or det.timestamp_seconds - last.timestamp_seconds > max_gap:
+        return False
+    return (_compute_iou(_box(last), _box(det)) >= min_iou
+            or _compute_centroid_distance(_box(last), _box(det)) <= max_distance)
+
+
 def fuse_tracks_into_road_events(
     tracks: Sequence[TrackSummary],
     *,
@@ -137,85 +150,49 @@ def cluster_detections_into_road_events(
         else:
             untracked_dets.append(d)
 
+    # One segment per track, plus spatial clusters of the detections the tracker left unmatched.
+    segments: List[List[DetectionCandidate]] = [
+        sorted(group, key=lambda d: (d.timestamp_seconds, d.frame_index)) for group in tracked_groups.values()
+    ]
+    clusters: List[List[DetectionCandidate]] = []
+    for det in sorted(untracked_dets, key=lambda d: (d.timestamp_seconds, d.frame_index)):
+        for cluster in reversed(clusters):
+            if _continues(cluster[-1], det, max_time_gap_seconds, min_iou, max_centroid_distance_px):
+                cluster.append(det)
+                break
+        else:
+            clusters.append([det])
+
+    # A tracker often breaks one pothole into pieces (a first sighting, a miss, a fast jump). Join a
+    # piece to the nearest chain that ended just before it; pieces seen at the same time stay apart.
+    chains: List[List[DetectionCandidate]] = []
+    for segment in sorted(segments + clusters, key=lambda g: (g[0].timestamp_seconds, g[0].frame_index)):
+        head = segment[0]
+        near = [c for c in chains
+                if _continues(c[-1], head, max_time_gap_seconds, min_iou, max_centroid_distance_px)]
+        if near:
+            min(near, key=lambda c: _compute_centroid_distance(_box(c[-1]), _box(head))).extend(segment)
+        else:
+            chains.append(list(segment))
+
     road_events: List[ProposedRoadEvent] = []
-
-    # Group tracked detections
-    for track_id, group in tracked_groups.items():
-        sorted_group = sorted(group, key=lambda d: (d.timestamp_seconds, d.frame_index))
-        best_det = max(sorted_group, key=lambda d: d.confidence)
-        first_det = sorted_group[0]
-        last_det = sorted_group[-1]
-
-        event = ProposedRoadEvent(
-            first_seen_seconds=first_det.timestamp_seconds,
-            last_seen_seconds=last_det.timestamp_seconds,
-            first_frame_index=first_det.frame_index,
-            last_frame_index=last_det.frame_index,
+    for chain in chains:
+        best_det = max(chain, key=lambda d: d.confidence)
+        ids = [d.track_id for d in chain if d.track_id is not None]
+        road_events.append(ProposedRoadEvent(
+            first_seen_seconds=chain[0].timestamp_seconds,
+            last_seen_seconds=chain[-1].timestamp_seconds,
+            first_frame_index=chain[0].frame_index,
+            last_frame_index=chain[-1].frame_index,
             representative_detection_id=best_det.id,
             representative_confidence=best_det.confidence,
             representative_bbox={
-                "x_min": best_det.x_min,
-                "y_min": best_det.y_min,
-                "x_max": best_det.x_max,
-                "y_max": best_det.y_max,
+                "x_min": best_det.x_min, "y_min": best_det.y_min,
+                "x_max": best_det.x_max, "y_max": best_det.y_max,
             },
-            support_count=len(sorted_group),
-            track_id=track_id,
-            detections=sorted_group,
-        )
-        road_events.append(event)
-
-    # 2. Cluster untracked detections with temporal/spatial logic
-    if untracked_dets:
-        sorted_dets = sorted(untracked_dets, key=lambda d: (d.timestamp_seconds, d.frame_index))
-        clusters: List[List[DetectionCandidate]] = []
-
-        for det in sorted_dets:
-            box = (det.x_min, det.y_min, det.x_max, det.y_max)
-            matched_cluster = None
-
-            for cluster in reversed(clusters):
-                last_det = cluster[-1]
-                time_gap = det.timestamp_seconds - last_det.timestamp_seconds
-
-                if time_gap <= max_time_gap_seconds:
-                    last_box = (last_det.x_min, last_det.y_min, last_det.x_max, last_det.y_max)
-                    iou = _compute_iou(box, last_box)
-                    dist = _compute_centroid_distance(box, last_box)
-
-                    if iou >= min_iou or dist <= max_centroid_distance_px:
-                        matched_cluster = cluster
-                        break
-                else:
-                    break
-
-            if matched_cluster is not None:
-                matched_cluster.append(det)
-            else:
-                clusters.append([det])
-
-        for cluster in clusters:
-            best_det = max(cluster, key=lambda d: d.confidence)
-            first_det = cluster[0]
-            last_det = cluster[-1]
-
-            event = ProposedRoadEvent(
-                first_seen_seconds=first_det.timestamp_seconds,
-                last_seen_seconds=last_det.timestamp_seconds,
-                first_frame_index=first_det.frame_index,
-                last_frame_index=last_det.frame_index,
-                representative_detection_id=best_det.id,
-                representative_confidence=best_det.confidence,
-                representative_bbox={
-                    "x_min": best_det.x_min,
-                    "y_min": best_det.y_min,
-                    "x_max": best_det.x_max,
-                    "y_max": best_det.y_max,
-                },
-                support_count=len(cluster),
-                track_id=None,
-                detections=cluster,
-            )
-            road_events.append(event)
+            support_count=len(chain),
+            track_id=max(set(ids), key=ids.count) if ids else None,
+            detections=chain,
+        ))
 
     return sorted(road_events, key=lambda e: (e.first_seen_seconds, e.first_frame_index))

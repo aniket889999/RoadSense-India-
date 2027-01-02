@@ -28,12 +28,12 @@ class ParkingVideoAnnotator:
     """
     Renders human-verified parking space polygons and vehicle detections onto frames.
     Visual styling:
-      - VACANT: neon-green polygon with independent translucent green fill
-      - OCCUPIED: red polygon with independent translucent red fill
+      - VACANT: red outline and translucent red fill (empty)
+      - OCCUPIED: green outline and translucent green fill (full)
       - UNKNOWN: gray polygon with independent translucent gray fill
       - OCCLUDED: amber polygon with independent translucent amber fill
       - Vehicle detection: cyan bounding box with class/track label
-      - Bay label: Bay-01 · OCCUPIED · 0.87
+      - Bay label: Bay-01 FULL
       - Summary overlay HUD: Total N | Occupied X | Vacant Y | Unknown Z
     """
 
@@ -109,38 +109,28 @@ class ParkingVideoAnnotator:
                 color = tuple(self.config.unknown_color_bgr)
 
             # Draw polygon border
-            cv2.polylines(output, [poly_px], isClosed=True, color=color, thickness=2, lineType=cv2.LINE_AA)
+            cv2.polylines(output, [poly_px], True, (14, 18, 22), 5, cv2.LINE_AA)
+            cv2.polylines(output, [poly_px], True, color, 3, cv2.LINE_AA)
 
             if self.config.draw_bay_labels:
-                min_x = int(np.min(poly_px[:, 0]))
-                min_y = int(np.min(poly_px[:, 1]))
-                label_text = f"{summary.operator_label} · {state.value}"
-                if summary.confidence > 0.0 and state in (OccupancyState.OCCUPIED, OccupancyState.OCCLUDED):
-                    label_text += f" · {summary.confidence:.2f}"
-
+                # Keep the label inside the mapped space, including dense rows.
+                x, y, bw, bh = cv2.boundingRect(poly_px.astype(np.int32))
+                word = {OccupancyState.OCCUPIED: "FULL", OccupancyState.VACANT: "EMPTY",
+                        OccupancyState.UNKNOWN: "UNKNOWN", OccupancyState.OCCLUDED: "OCCLUDED"}[state]
                 font = cv2.FONT_HERSHEY_SIMPLEX
-                font_scale = 0.45
-                thickness = 1
-                (lw, lh), baseline = cv2.getTextSize(label_text, font, font_scale, thickness)
-
-                # Label pill background
-                pill_x1 = max(0, min_x)
-                pill_y1 = max(0, min_y - lh - 8)
-                pill_x2 = min(w - 1, pill_x1 + lw + 8)
-                pill_y2 = max(lh + 4, min_y)
-
-                cv2.rectangle(output, (pill_x1, pill_y1), (pill_x2, pill_y2), (20, 20, 20), -1)
-                cv2.rectangle(output, (pill_x1, pill_y1), (pill_x2, pill_y2), color, 1)
-                cv2.putText(
-                    output,
-                    label_text,
-                    (pill_x1 + 4, pill_y2 - 4),
-                    font,
-                    font_scale,
-                    (255, 255, 255),
-                    thickness,
-                    cv2.LINE_AA,
-                )
+                label = f"{summary.operator_label}  {word}"
+                for text in (label, word, word[0] if state != OccupancyState.UNKNOWN else "?"):
+                    tw = cv2.getTextSize(text, font, 1, 1)[0][0]
+                    scale = min(.52, (bw - 12) / max(1, tw), (bh - 6) / 30)
+                    if scale >= .32:
+                        break
+                if scale < .32:
+                    continue
+                (lw, lh), base = cv2.getTextSize(text, font, scale, 1)
+                px = max(3, min(w - lw - 4, x + (bw-lw)//2))
+                py = max(lh+4, min(h-base-4, y + lh+5))
+                cv2.rectangle(output, (px-3,py-lh-3), (px+lw+3,py+base+2), (15,20,19), -1)
+                cv2.putText(output, text, (px,py), font, scale, (255,255,255), 1, cv2.LINE_AA)
 
         # 3. Render Vehicle Detections in Cyan
         if self.config.draw_vehicle_boxes:
@@ -189,12 +179,12 @@ class ParkingVideoAnnotator:
             unk = sum(1 for s in bay_states.values() if s.current_state == OccupancyState.UNKNOWN)
             occld = sum(1 for s in bay_states.values() if s.current_state == OccupancyState.OCCLUDED)
 
-            hud_text = f"Total {total}  |  Occupied {occ}  |  Vacant {vac}  |  Unknown {unk}"
+            hud_text = f"Bays {total}   |   FULL {occ} (green)   |   EMPTY {vac} (red)   |   Unknown {unk}"
             if occld > 0:
                 hud_text += f"  |  Occluded {occld}"
 
             font = cv2.FONT_HERSHEY_SIMPLEX
-            font_scale = 0.6
+            font_scale = min(.6, max(.3, (w-218)/max(1, cv2.getTextSize(hud_text, font, 1, 2)[0][0])))
             thickness = 2
             (tw, th), tbase = cv2.getTextSize(hud_text, font, font_scale, thickness)
 
@@ -213,7 +203,7 @@ class ParkingVideoAnnotator:
             )
 
             # Render timestamp / frame pill
-            time_text = f"Frame {frame_idx:04d} ({timestamp_sec:.2f}s)"
+            time_text = f"{timestamp_sec:.2f}s" if w < 850 else f"Frame {frame_idx:04d} ({timestamp_sec:.2f}s)"
             (tim_w, tim_h), _ = cv2.getTextSize(time_text, font, 0.45, 1)
             cv2.rectangle(output, (w - tim_w - 28, 16), (w - 16, 28 + tim_h + 6), (15, 15, 15), -1)
             cv2.putText(

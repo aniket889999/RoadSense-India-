@@ -532,7 +532,7 @@ async def run_stable_parking_e2e_validation(
                 cap_out = cv2.VideoCapture(tmp_v_path)
                 cap_src = cv2.VideoCapture(str(fixture.video_path))
 
-                # Frame 15: B1=OCCUPIED (Red), B2=VACANT (Green), B3=VACANT (Green), B4=OCCUPIED (Red)
+                # Frame 15: B1=OCCUPIED (Green), B2=VACANT (Red), B3=VACANT (Red), B4=OCCUPIED (Green)
                 cap_out.set(cv2.CAP_PROP_POS_FRAMES, 15)
                 cap_src.set(cv2.CAP_PROP_POS_FRAMES, 15)
                 ret_out15, frame_out15 = cap_out.read()

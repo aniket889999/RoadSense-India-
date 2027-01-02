@@ -33,6 +33,8 @@ class SessionResponse(BaseModel):
 
 
 class SessionProcessRequest(BaseModel):
+    detailed: bool = False
+    grid: bool = Field(False, description="Add four overlapping crops to the detailed full-frame views.")
     confidence_threshold: float = Field(0.25, ge=0.0, le=1.0)
     iou_threshold: float = Field(0.45, ge=0.0, le=1.0)
     sampling_fps: float = Field(5.0, gt=0.0, le=30.0)
@@ -57,3 +59,4 @@ class SessionDeleteRequest(BaseModel):
     delete_source_media: bool = True
     delete_artifacts: bool = True
     delete_database_record: bool = True
+    confirm_reviewed_deletion: bool = False

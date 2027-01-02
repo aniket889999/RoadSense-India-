@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Header } from '../components/Header';
 import { Sidebar, ActiveTab } from '../components/Sidebar';
 import { VideoViewport } from '../components/VideoViewport';
@@ -13,7 +13,7 @@ import { AnprInspectionPanel } from '../components/anpr/AnprInspectionPanel';
 import { UploadModal } from '../components/UploadModal';
 import { SystemHealthModal } from '../components/SystemHealthModal';
 import {
-  fetchDetections,
+  cancelSession, reprocessDrive, triggerProcessing, fetchDetections,
   fetchRoadEvents,
   fetchSessionDetail,
   fetchSessions,
@@ -35,76 +35,100 @@ export default function OperationsDashboard() {
 
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [isHealthOpen, setIsHealthOpen] = useState(false);
-  const [confidenceFilter, setConfidenceFilter] = useState(0.25);
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  const [error, setError] = useState('');
+  const [starting, setStarting] = useState(false);
+  const current = useRef<string | null>(null);
+  const loadNumber = useRef(0);
+  const terminal = ['complete', 'cancelled', 'failed'];
+  const runningId = activeSession && !terminal.includes(activeSession.processing_state) &&
+    activeSession.processing_state !== 'queued' ? activeSession.id : null;
+  const {progress: incoming} = useSessionWebSocket(runningId);
+  const progress = incoming?.session_id === runningId ? incoming : null;
 
-  // WebSocket progress tracking for active session
-  const { progress } = useSessionWebSocket(
-    activeSession && activeSession.processing_state !== 'complete' && activeSession.processing_state !== 'failed'
-      ? activeSession.id
-      : null
-  );
+  const loadSessionData = useCallback(async (id: string) => {
+    const ticket = ++loadNumber.current;
+    if (id !== current.current) {
+      current.current = id;
+      setActiveSession(null);
+      setRoadEvents([]); setDetections([]); setSelectedEvent(null);
+    }
+    try {
+      const session = await fetchSessionDetail(id);
+      if (ticket !== loadNumber.current) return;
+      if (session.processing_state === 'complete') {
+        const [dets, events] = await Promise.all([fetchDetections(id), fetchRoadEvents(id)]);
+        if (ticket !== loadNumber.current) return;
+        setDetections(dets);
+        setRoadEvents(events);
+        setSelectedEvent(previous => events.find(e => e.id === previous?.id) ?? events[0] ?? null);
+      }
+      setActiveSession(session);
+      setSessions(prev => [session, ...prev.filter(s => s.id !== id)].sort((a,b) => b.started_at.localeCompare(a.started_at)));
+      setError('');
+    } catch (err) {
+      if (ticket === loadNumber.current) setError(err instanceof Error ? err.message : 'Could not read this session.');
+    }
+  }, []);
 
-  // Load initial health and sessions
   const refreshSessions = useCallback(async () => {
     try {
-      const sessList = await fetchSessions();
-      setSessions(sessList);
-      if (sessList.length > 0 && !activeSession) {
-        loadSessionData(sessList[0].id);
+      const list = await fetchSessions();
+      setSessions(list);
+      if (!current.current && list.length) {
+        const requested = new URLSearchParams(window.location.search).get('drive');
+        await loadSessionData(list.find(s => s.id === requested)?.id || list[0].id);
       }
-    } catch (err) {
-      console.error('Failed to load sessions:', err);
+    } catch {
+      setError('Drive sessions are unavailable. Check the local API connection.');
     }
-  }, [activeSession]);
+  }, [loadSessionData]);
 
   useEffect(() => {
-    fetchSystemHealth()
-      .then(setHealth)
-      .catch((err) => console.error('Health fetch error:', err));
+    const view = new URLSearchParams(location.search).get('view');
+    if (view && ['command','sessions','map','live','parking','anpr'].includes(view)) setActiveTab(view as ActiveTab);
+    fetchSystemHealth().then(setHealth).catch(() => setHealth(null));
     refreshSessions();
   }, [refreshSessions]);
 
-  // Load session detections and road events
-  const loadSessionData = async (sessionId: string) => {
-    setIsLoadingSession(true);
-    try {
-      const sess = await fetchSessionDetail(sessionId);
-      setActiveSession(sess);
-
-      if (sess.processing_state === 'complete') {
-        const [dets, events] = await Promise.all([
-          fetchDetections(sessionId),
-          fetchRoadEvents(sessionId),
-        ]);
-        setDetections(dets);
-        setRoadEvents(events);
-        if (events.length > 0) {
-          setSelectedEvent(events[0]);
-        } else {
-          setSelectedEvent(null);
-        }
-      } else {
-        setDetections([]);
-        setRoadEvents([]);
-        setSelectedEvent(null);
-      }
-    } catch (err) {
-      console.error('Failed to load session details:', err);
-    } finally {
-      setIsLoadingSession(false);
-    }
+  const showTab = (tab: ActiveTab, id = current.current) => {
+    const url = new URL(location.href);
+    url.searchParams.set('view', tab);
+    if (id) url.searchParams.set('drive', id); else url.searchParams.delete('drive');
+    window.history.replaceState(null, '', url);
+    setActiveTab(tab);
   };
-
-  // When WebSocket signals completion, refresh session details
+  const inspect = (id: string) => { showTab('command', id); loadSessionData(id); };
   useEffect(() => {
-    if (progress?.stage === 'complete' && activeSession) {
-      loadSessionData(activeSession.id);
-      refreshSessions();
-    }
-  }, [progress, activeSession, refreshSessions]);
+    if (!runningId) return;
+    if (progress && ['complete','cancelled','failed'].includes(progress.stage)) loadSessionData(runningId);
+    const poll = window.setInterval(() => {
+      if (current.current === runningId) loadSessionData(runningId);
+    }, 2000);
+    return () => window.clearInterval(poll);
+  }, [runningId, progress?.stage, loadSessionData]);
+
+  useEffect(() => {
+    if (activeTab !== 'sessions') return;
+    refreshSessions();
+    const poll = window.setInterval(refreshSessions, 3500);
+    return () => window.clearInterval(poll);
+  }, [activeTab, refreshSessions]);
+
+  async function startRun(confidence: number, grid = false) {
+    if (!activeSession || starting) return;
+    setStarting(true);
+    try {
+      const id = activeSession.processing_state === 'queued'
+        ? (await triggerProcessing(activeSession.id, {confidence_threshold: confidence, grid})).session_id
+        : await reprocessDrive(activeSession.id, confidence, grid);
+      inspect(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process drive.');
+    } finally { setStarting(false); }
+  }
 
   const handleEventUpdated = (updated: RoadEvent) => {
+    if (current.current !== updated.session_id) return;
     setRoadEvents((prev) =>
       prev.map((e) => (e.id === updated.id ? updated : e))
     );
@@ -130,61 +154,59 @@ export default function OperationsDashboard() {
         {/* Left Navigation Sidebar */}
         <Sidebar
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={tab => showTab(tab)}
           pendingReviewsCount={pendingReviewsCount}
         />
 
         {/* Central Operations Workspace */}
         <main className="flex-1 p-6 lg:p-8 overflow-y-auto space-y-5">
-          {/* Active Job Progress Banner (Shown during inference) */}
-          {activeSession &&
-            activeSession.processing_state !== 'complete' &&
-            activeSession.processing_state !== 'failed' && (
-              <div className="p-4 rounded-xl glass-panel-elevated border border-radar-green/40 shadow-radar space-y-2 font-mono text-xs">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2 text-radar-bright font-bold">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span className="uppercase">
-                      Stage: {progress?.stage || activeSession.processing_state}...
-                    </span>
-                  </div>
-                  <span className="text-command-text font-bold">
-                    {progress?.percentage?.toFixed(0) || 0}% Complete
-                  </span>
-                </div>
-                <div className="w-full bg-command-surface h-2 rounded-full overflow-hidden border border-command-border">
-                  <div
-                    className="bg-radar-bright h-full transition-all duration-300"
-                    style={{ width: `${progress?.percentage || 10}%` }}
-                  />
-                </div>
-                <p className="text-[11px] text-command-muted">
-                  {progress?.message || 'Processing dashcam frames using verified YOLOv8n detector...'}
-                </p>
-              </div>
-            )}
-
+          {error && <p role="alert" className="text-sm text-accent-red">{error}</p>}
+          {activeSession && activeTab === 'command' && (
+            <div className="flex items-center flex-wrap gap-3 text-sm">
+              <h1 className="text-xl font-semibold">Road inspection</h1>
+              {runningId ? <>
+                <Loader2 className="animate-spin text-brand" size={17} />
+                <p role="status">{progress?.message || `${activeSession.processing_state} · ${activeSession.sampled_frames_count || 0} frames`}{progress?.message && progress.total_frames ? ` of ${progress.total_frames}` : ''}</p>
+                <button className="ml-auto text-accent-red" onClick={async () => {
+                  try { await cancelSession(runningId); } catch (err) { setError(String(err)); }
+                  await loadSessionData(runningId);
+                }}>Cancel processing</button>
+              </> : <>
+                <span className="text-command-muted">{activeSession.processing_state === 'complete' ? 'New runs keep earlier reviews' : activeSession.processing_state}</span>
+                <button className="ml-auto px-3 py-2 border border-command-border rounded-full bg-white" disabled={starting} onClick={() => startRun(.25)}>Run at 0.25</button>
+                <button className="px-3 py-2 bg-brand-soft text-brand rounded-full" disabled={starting} onClick={() => startRun(.10)}>Detailed · 0.10</button>
+                <button className="px-3 py-2 bg-brand text-white rounded-full" disabled={starting} onClick={() => startRun(.06, true)}
+                  title="Four overlapping tiles plus three full views. Slower, with more false alarms.">Grid · 0.06</button>
+              </>}
+            </div>
+          )}
           {/* Tab Views */}
           {activeTab === 'command' && (
             <>
-              {activeSession ? (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-[calc(100vh-8.5rem)]">
+              {activeSession && activeSession.processing_state !== 'complete' ? (
+                <section className="glass-panel p-8 space-y-3">
+                  <h2 className="font-semibold text-lg">{activeSession.source_filename}</h2>
+                  <p role="status" className="text-sm text-command-muted">
+                    {activeSession.error_message || (runningId ? 'Inspecting frames locally. You can switch tabs while this runs.' : 'Ready to process. Choose a score threshold above.')}
+                  </p>
+                  {runningId && <progress className="accent-brand w-full" value={progress?.percentage || undefined} max={100}/>}
+                </section>
+              ) : activeSession ? (
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                   {/* Video Viewport Stage */}
-                  <div className="lg:col-span-8 flex flex-col h-full">
-                    <VideoViewport
+                  <div className="xl:col-span-8 min-w-0">
+                    <VideoViewport key={activeSession.id}
                       session={activeSession}
                       detections={detections}
                       roadEvents={roadEvents}
                       selectedEvent={selectedEvent}
                       onSelectEvent={setSelectedEvent}
-                      confidenceFilter={confidenceFilter}
-                      onConfidenceFilterChange={setConfidenceFilter}
                     />
                   </div>
 
                   {/* Right Review Queue Panel */}
-                  <div className="lg:col-span-4 flex flex-col h-full">
-                    <ReviewPanel
+                  <div className="xl:col-span-4 min-w-0 h-[max(650px,calc(100vh-12rem))]">
+                    <ReviewPanel key={activeSession.id}
                       sessionId={activeSession.id}
                       events={roadEvents}
                       selectedEvent={selectedEvent}
@@ -200,7 +222,7 @@ export default function OperationsDashboard() {
                     No drive session selected
                   </h3>
                   <p className="text-xs font-mono text-command-muted max-w-md">
-                    Upload a dashcam video recording to start hardware-accelerated local inference, temporal event fusion, and human inspection review.
+                    Upload a recording to review possible potholes, inspect the source frames and export your decisions.
                   </p>
                   <button
                     onClick={() => setIsUploadOpen(true)}
@@ -218,9 +240,14 @@ export default function OperationsDashboard() {
               <SessionsList
                 sessions={sessions}
                 activeSessionId={activeSession?.id || null}
-                onSelectSession={(id) => {
-                  loadSessionData(id);
-                  setActiveTab('command');
+                onSelectSession={inspect}
+                onSessionDeleted={id => {
+                  if (id === current.current) {
+                    current.current = null; loadNumber.current++;
+                    setActiveSession(null); setSelectedEvent(null); setDetections([]); setRoadEvents([]);
+                    showTab('sessions', null);
+                  }
+                  refreshSessions();
                 }}
               />
             </div>
@@ -263,9 +290,7 @@ export default function OperationsDashboard() {
         isOpen={isUploadOpen}
         onClose={() => setIsUploadOpen(false)}
         onSessionCreated={(newSession) => {
-          refreshSessions();
-          loadSessionData(newSession.id);
-          setActiveTab('command');
+          inspect(newSession.id);
         }}
       />
 

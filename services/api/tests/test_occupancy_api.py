@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -112,7 +113,7 @@ async def test_occupancy_job_rejects_empty_file_and_missing_file(client):
 
 
 @pytest.mark.asyncio
-async def test_occupancy_job_lifecycle_when_gate_allowed(client):
+async def test_occupancy_job_lifecycle_when_gate_allowed(client, session_factory, monkeypatch):
     """
     Full positive workflow:
     1. Upload reference image & verify layout.
@@ -121,6 +122,23 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     4. Poll until COMPLETE.
     5. Download annotated video, manifest JSON, and timeline JSONL.
     """
+    from services.api.app.main import app
+    from services.api.app.routers.parking import get_parking_job_manager
+    from services.api.app.services.parking_occupancy_job_manager import ParkingOccupancyJobManager
+    from src.parking.occupancy_contracts import VehicleDetection
+    from src.parking.testing_support import DeterministicVehicleDetectorDouble
+
+    # Only substitute inference. Track the same vehicle in the mapped bay through the real worker.
+    car = VehicleDetection(
+        class_id=2, class_name="car", confidence=0.95,
+        bbox_xyxy=(80, 60, 240, 270), center_xy=(160, 165),
+    )
+    detector = DeterministicVehicleDetectorDouble({frame: [car] for frame in range(15)})
+    manager = ParkingOccupancyJobManager(
+        detector_factory=lambda: detector, db_session_factory=session_factory,
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_parking_job_manager, lambda: manager)
+
     # 1. Setup Camera & Layout
     s_resp = await client.post("/api/v1/sites", json={"name": "Complete Lifecycle Site"})
     site_id = s_resp.json()["id"]
@@ -171,7 +189,7 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     assert gate_resp.json()["operational_gate"] == "ALLOWED"
 
     # 3. Submit Parking Occupancy Job -> HTTP 202 Accepted
-    occ_vid = _create_synthetic_video_bytes(stationary=True, frames=10)
+    occ_vid = stat_vid  # K1: only the assessed clip can produce parking evidence
     occ_resp = await client.post(
         f"/api/v1/cameras/{camera_id}/occupancy/jobs",
         files={"file": ("parking_stream.mp4", occ_vid, "video/mp4")},
@@ -189,13 +207,20 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     assert job_data["has_manifest"] is True
     assert job_data["has_timeline"] is True
 
+    # A job written by the real worker carries enough identity for the capacity estimate (K1).
+    snap = (await client.get(f"/api/v1/cameras/{camera_id}/capacity/snapshot")).json()
+    assert snap["evidence_label"] == "historical_estimate", snap["evidence_reason_codes"]
+    assert snap["evidence_job_id"] == job_id and snap["occupied_count"] == 1
+
     # 5. Fetch Manifest
     man_resp = await client.get(f"/api/v1/parking/jobs/{job_id}/manifest")
     assert man_resp.status_code == 200
     manifest = man_resp.json()
     assert manifest["job_id"] == job_id
     assert len(manifest["output_video_sha256"]) == 64
-    assert len(manifest["detector_checkpoint_sha256"]) == 64
+    assert manifest["detector_checkpoint_sha256"] == detector.checkpoint_sha256
+    assert manifest["software_versions"]["bytetrack_frame_rate"] == 30
+    assert manifest["final_occupied_count"] == 1
     assert manifest["total_bays_evaluated"] == 1
 
     # 6. Fetch Annotated Video Stream
@@ -207,6 +232,10 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client):
     # 7. Fetch Timeline JSONL
     time_resp = await client.get(f"/api/v1/parking/jobs/{job_id}/timeline")
     assert time_resp.status_code == 200
+    transitions = [json.loads(row) for row in time_resp.text.splitlines()]
+    assert len(transitions) == manifest["total_state_transitions"]
+    assert transitions[-1]["operator_label"] == "Space-A1"
+    assert transitions[-1]["new_state"] == "OCCUPIED"
 
 
 @pytest.mark.asyncio
@@ -408,14 +437,14 @@ async def test_occupancy_malformed_max_assessment_age_blocks(client, db_session)
 
 
 @pytest.mark.asyncio
-async def test_safe_serving_helper_blocks_traversal_symlinks_and_hash_tampering(tmp_path):
+async def test_safe_serving_helper_blocks_traversal_symlinks_and_hash_tampering(api_storage):
     """Verify _resolve_safe_parking_artifact blocks '..', symlinks, and hash mismatches."""
     from services.api.app.routers.parking import _resolve_safe_parking_artifact
     from services.api.app.core.config import settings
     import hashlib
 
-    real_media = Path(settings.MEDIA_ROOT) if hasattr(settings, "MEDIA_ROOT") else Path(tempfile.gettempdir()) / "roadsense_media"
-    jobs_dir = real_media / "parking_jobs"
+    assert settings.MEDIA_ROOT == api_storage["MEDIA_ROOT"]
+    jobs_dir = Path(api_storage["MEDIA_ROOT"]) / "parking_jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
 
     dummy_job_id = str(uuid.uuid4())

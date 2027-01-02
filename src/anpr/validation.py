@@ -46,6 +46,8 @@ def derive_candidate_text(normalized_text: str) -> tuple[str | None, list[TextCl
 
     1. Remove the dot-like marks in ``REMOVABLE_MARKS`` (never letter/digit look-alikes).
     2. Remove a leading ``IND`` token only when the remainder matches IN_COMMON_V1.
+    3. Otherwise, if the text does not match IN_COMMON_V1, remove one ``IND`` from inside it
+       (never the end) only when that gives exactly one matching text (the emblem read between two rows).
 
     Returns ``(None, [])`` when nothing was removed or nothing would remain.
     """
@@ -59,6 +61,15 @@ def derive_candidate_text(normalized_text: str) -> tuple[str | None, list[TextCl
     if text.startswith(EMBLEM_TOKEN) and _COMMON_INDIAN_SHAPE.fullmatch(remainder):
         text = remainder
         steps.append(TextCleanup.LEADING_EMBLEM_REMOVED)
+    elif not _COMMON_INDIAN_SHAPE.fullmatch(text):
+        shaped = {
+            rest for start in range(1, len(text) - len(EMBLEM_TOKEN))
+            if text.startswith(EMBLEM_TOKEN, start)
+            and _COMMON_INDIAN_SHAPE.fullmatch(rest := text[:start] + text[start + len(EMBLEM_TOKEN):])
+        }
+        if len(shaped) == 1:
+            text = shaped.pop()
+            steps.append(TextCleanup.EMBEDDED_EMBLEM_REMOVED)
     if not steps or not text:
         return None, []
     return text, steps

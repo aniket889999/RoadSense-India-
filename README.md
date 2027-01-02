@@ -10,10 +10,22 @@
 
 ![Pothole suggestions circled on a road video, marked for human review](docs/images/road-replay.gif)
 
-A final-year B.Tech project that runs on one computer. Demo footage is stock video and a synthetic
-number plate.
+RoadSense is an end-to-end computer vision application: trained detection models, a FastAPI
+backend, a Next.js web app, human review and tests. It is a final-year B.Tech project that runs on
+one computer. Demo footage is stock video and a synthetic number plate.
 
-[Problem](#the-problem) · [Demo videos](#demo-videos) · [Results](#results) · [Engineering](#problems-found-and-fixed) · [Architecture](#architecture) · [Workflows](#workflows) · [Run it](#run-it-yourself) · [Limits](#limits)
+## What this project shows
+
+| Skill | What was built | Look here |
+| --- | --- | --- |
+| Machine learning | Trained plate and pothole detectors, OCR pipeline, error rates reported with their limits | [src/anpr](src/anpr), [results](#results) |
+| Computer vision on video | Detection, tracking, event grouping, camera-stability check, parking occupancy | [src/parking](src/parking), [src/tracking](src/tracking) |
+| Backend | REST and WebSocket API, database migrations, background jobs, optional access key | [services/api](services/api) |
+| Frontend | Seven-step parking setup, bay drawing, review queue, map, live camera | [apps/web](apps/web) |
+| Reliability | Deadlock, stale-evidence and wrong-count defects found and fixed | [problems found](#problems-found-and-fixed) |
+| Testing and CI | 688 tests, type checks, clean-machine CI | [tests](tests), [workflow](.github/workflows/ci.yml) |
+
+[Problem](#the-problem) · [Parking demo](#parking-layout-demo) · [Demo videos](#demo-videos) · [Results](#results) · [Engineering](#problems-found-and-fixed) · [Architecture](#architecture) · [Workflows](#workflows) · [Run it](#run-it-yourself) · [Limits](#limits)
 
 ## The problem
 
@@ -24,6 +36,15 @@ misses things.
 RoadSense is built around that. Every machine result comes with its evidence, and anything uncertain
 stays marked for a person. Automatic acceptance of plate readings is off by default.
 
+## Parking layout demo
+
+Draw the bays, have the layout verified, check that the camera has not moved, then count.
+Green is full, red is empty, amber means the view is blocked.
+
+![Parking workflow: bays drawn by hand, layout verified, camera checked, bays counted](docs/images/parking-layout.gif)
+
+Sped up 10 times. [Watch the full-speed video](docs/videos/5-parking.mp4).
+
 ## Demo videos
 
 | Workflow | What it shows | Video |
@@ -32,7 +53,7 @@ stays marked for a person. Automatic acceptance of plate readings is off by defa
 | Road inspection | Video → pothole suggestions → annotated replay → confirm or reject | [Watch](docs/videos/2-road-inspection.mp4) |
 | Drive sessions | Rerun, cancel, download the reviewed report, delete | [Watch](docs/videos/3-drive-sessions.mp4) |
 | GPS map | Attach a GPS log → events placed on the map → GeoJSON export | [Watch](docs/videos/4-gps-map.mp4) |
-| Parking | Outline bays → verify layout → check camera is still → count | [Watch](docs/videos/5-parking.mp4) |
+| Parking layout and counting | Outline bays → verify layout → check camera is still → count | [Watch](docs/videos/5-parking.mp4) |
 | Live camera | Analyse camera frames locally (simulated camera in the demo) | [Watch](docs/videos/6-live-camera.mp4) |
 
 Captions were added while recording. The GPS track in the map video is invented and labelled so.

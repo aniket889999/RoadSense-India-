@@ -23,12 +23,19 @@ new field; existing fields keep their meaning.
 | `format_status` | format check of `normalized_text` (unchanged meaning) |
 | `candidate_text` | present only when a cleanup step removed something |
 | `candidate_format_status` | format check of `candidate_text` |
-| `text_cleanup` | the steps applied: `PUNCTUATION_REMOVED`, `LEADING_EMBLEM_REMOVED` |
+| `text_cleanup` | the steps applied: `PUNCTUATION_REMOVED`, `LEADING_EMBLEM_REMOVED`, `EMBEDDED_EMBLEM_REMOVED` |
 
 A cleaned read always carries the review reason `TEXT_CLEANED`, so it can never be
 automatically accepted, whatever the OCR engine or score. Saved schema 1.0/1.1 results
 remain readable. The UI shows the cleaned candidate next to the raw and normalized text,
 and the annotated PNG marks it `(cleaned)`.
+
+**Added 2 January 2027:** `EMBEDDED_EMBLEM_REMOVED` takes one `IND` out of the middle (never the end), only when
+the text is not already plate-shaped and exactly one removal makes it so. A plate whose series is `IND` is
+left alone. Figures for it are in `docs/rebuild/A_TASKS_EVIDENCE.md`; the table below predates it.
+
+**For Codex before this merges:** regenerate `docs/api/openapi.json` (new enum value) and add the web type
+and label in `apps/web/src/lib/anprTypes.ts`, for example "IND country code removed from the text".
 
 ## Measurement
 

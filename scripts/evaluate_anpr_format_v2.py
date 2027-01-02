@@ -46,7 +46,10 @@ def format_bucket(fmt) -> str:
 
 
 def analyze_engine(records, predictions, normalize) -> dict:
-    from src.anpr.evaluation import _iou
+    from src.anpr.scoring import iou
+
+    def _iou(a, b):
+        return iou((a.x1, a.y1, a.x2, a.y2), (b.x1, b.y1, b.x2, b.y2))
 
     from src.anpr.rto import lookup_origin
 

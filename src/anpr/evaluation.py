@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from src.anpr.contracts import AnprImageResult, PlateBox, ReadStatus, ResultStatus
 from src.anpr.dataset import PreparedRecord, summarize_evidence_assurance
+from src.anpr.scoring import Prediction, Truth, score_image
 from src.anpr.validation import (
     assess_plate_format_v2, check_plate_format, derive_candidate_text, normalize_plate_text,
 )
@@ -58,15 +59,8 @@ def character_edit_distance(expected: str, observed: str) -> int:
     return prior[-1]
 
 
-def _iou(left: PlateBox, right: PlateBox) -> float:
-    intersection = max(0.0, min(left.x2, right.x2) - max(left.x1, right.x1)) * max(
-        0.0, min(left.y2, right.y2) - max(left.y1, right.y1)
-    )
-    union = (
-        (left.x2 - left.x1) * (left.y2 - left.y1)
-        + (right.x2 - right.x1) * (right.y2 - right.y1) - intersection
-    )
-    return intersection / union
+def _box(box: PlateBox) -> tuple[float, float, float, float]:
+    return (box.x1, box.y1, box.x2, box.y2)
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -90,6 +84,7 @@ def _score(
         "accepted_reads": 0, "accepted_matched_reads": 0, "wrong_accepted_reads": 0,
         "expected_characters": 0, "character_errors": 0,
         "missing_prediction_images": 0, "unavailable_images": 0,
+        "duplicate_detections": 0, "false_positive_detections": 0,
     }
     latencies = []
     for record in records:
@@ -105,46 +100,33 @@ def _score(
         plates = result.plates if result else []
         counts["predicted_plates"] += len(plates)
 
-        # Greedy one-to-one IoU matching; text is never used to choose a match.
-        candidates = sorted(
-            ((-_iou(gt.bbox, plate.bbox), gt_index, predicted_index)
-             for gt_index, gt in enumerate(ground_truth)
-             for predicted_index, plate in enumerate(plates)
-             if _iou(gt.bbox, plate.bbox) >= threshold)
+        # Shared counting rule; text is never used to choose a match.
+        scored = score_image(
+            [Truth(_box(gt.bbox), normalize_plate_text(gt.text)) for gt in ground_truth],
+            [Prediction(_box(p.bbox), normalize_plate_text(p.raw_text), p.recognition_status == ReadStatus.READ)
+             for p in plates],
+            threshold,
         )
-        matches = {}
-        used_predictions = set()
-        for _, gt_index, predicted_index in candidates:
-            if gt_index not in matches and predicted_index not in used_predictions:
-                matches[gt_index] = predicted_index
-                used_predictions.add(predicted_index)
-        counts["matched_detections"] += len(matches)
+        counts["matched_detections"] += len(scored.matches)
+        counts["duplicate_detections"] += sum(len(extra) for extra in scored.duplicates.values())
+        counts["false_positive_detections"] += len(scored.false_detections)
+        counts["accepted_reads"] += scored.accepted
+        counts["accepted_matched_reads"] += len(scored.accepted_truths)
+        counts["wrong_accepted_reads"] += scored.wrong
 
-        correct_accepted = set()
         for gt_index, gt in enumerate(ground_truth):
             expected = normalize_plate_text(gt.text)
-            plate = plates[matches[gt_index]] if gt_index in matches else None
+            plate = plates[scored.matches[gt_index]] if gt_index in scored.matches else None
             observed = _observed_text(plate, text_source) if plate else ""
             counts["expected_characters"] += len(expected)
             counts["character_errors"] += character_edit_distance(expected, observed)
             counts["plates_with_text"] += bool(observed)
             counts["correct_plate_reads"] += bool(plate and expected == observed)
-            if plate and plate.recognition_status == ReadStatus.READ:
-                counts["accepted_matched_reads"] += 1
-                if expected == observed:
-                    correct_accepted.add(matches[gt_index])
-
-        for predicted_index, plate in enumerate(plates):
-            if plate.recognition_status == ReadStatus.READ:
-                counts["accepted_reads"] += 1
-                if predicted_index not in correct_accepted:
-                    counts["wrong_accepted_reads"] += 1
 
     tp = counts["matched_detections"]
     gt_count = counts["ground_truth_plates"]
     return {
         **counts,
-        "false_positive_detections": counts["predicted_plates"] - tp,
         "missed_plates": gt_count - tp,
         "detection_precision": _ratio(tp, counts["predicted_plates"]),
         "detection_recall": _ratio(tp, gt_count),
@@ -205,7 +187,7 @@ def evaluate_predictions(
     assurance = summarize_evidence_assurance([record.model_dump(mode="json") for record in records])
     return {
         "schema_version": "1.0", "iou_threshold": float(iou_threshold),
-        "matching_policy": "greedy_descending_iou_without_text_v1",
+        "matching_policy": "plate_units_iou_without_text_v2",
         "text_source": text_source,
         "reference_evidence": assurance,
         "metric_interpretation": (

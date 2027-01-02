@@ -196,6 +196,10 @@ export function ParkingLayoutView() {
   }, [selectedCameraId, loadCameraLayouts]);
 
   const [clip, setClip] = useState<ParkingOccupancyJob | null>(null);
+  // A finished count changes the summary above, so reload it.
+  useEffect(() => {
+    setGuideRefreshKey((k) => k + 1);
+  }, [clip?.id, clip?.status]);
   const activeCamera = cameras.find((c) => c.id === selectedCameraId);
   const referenceImageUrl = activeCamera?.reference_image_path
     ? getCameraReferenceImageUrl(activeCamera.id)
@@ -455,6 +459,7 @@ export function ParkingLayoutView() {
     try {
       const cam = await createCamera(selectedSiteId, newCameraName.trim());
       setCameras((prev) => [cam, ...prev]);
+      setSites((prev) => prev.map((x) => (x.id === selectedSiteId ? { ...x, cameras_count: x.cameras_count + 1 } : x)));
       setSelectedCameraId(cam.id);
       setIsNewCameraModalOpen(false);
       setNewCameraName('');
@@ -829,6 +834,7 @@ export function ParkingLayoutView() {
               cameraName={activeCamera?.name}
               hasReferenceImage={Boolean(activeCamera?.reference_image_path)}
               activeLayoutId={activeLayout?.id}
+              onGateChange={() => setGuideRefreshKey((k) => k + 1)}
               onCalibrationInvalidated={async () => {
                 if (selectedSiteId) {
                   const camList = await fetchSiteCameras(selectedSiteId);

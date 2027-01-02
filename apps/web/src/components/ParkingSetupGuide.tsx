@@ -147,10 +147,10 @@ export function ParkingSetupGuide({
     {
       key: 'capacity',
       title: 'Safe capacity',
-      state: capacity && capacity.operational_gate === 'ALLOWED' && capacity.total_bays > 0 ? 'done' : latestDone ? 'current' : 'todo',
-      detail: capacity && capacity.total_bays > 0
+      state: latestDone && capacity && capacity.operational_gate === 'ALLOWED' && capacity.total_bays > 0 ? 'done' : latestDone ? 'current' : 'todo',
+      detail: latestDone && capacity && capacity.total_bays > 0
         ? capacity.usable_available_count === 0 && capacity.vacant_unassessed_count > 0
-          ? `${capacity.vacant_unassessed_count} vacant bay${capacity.vacant_unassessed_count === 1 ? '' : 's'} need a pavement inspection before counting as usable`
+          ? `${capacity.vacant_unassessed_count} vacant bay${capacity.vacant_unassessed_count === 1 ? ' needs' : 's need'} a pavement inspection before counting as usable`
           : `${capacity.usable_available_count} usable of ${capacity.total_bays} bays`
         : 'Combines occupancy with reviewed hazards.',
       action: latestDone ? { label: 'Open', run: () => onGoTo('occupancy') } : undefined,

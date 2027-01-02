@@ -272,6 +272,29 @@ def test_parking_occupancy_engine_multi_bay_evaluation(base_config):
     assert res.occupied_count == 0
 
 
+def test_bay_hidden_by_a_passing_vehicle_is_not_reported_vacant(base_config):
+    """A large foreground vehicle hides a parked car: the bay is unseen, not empty."""
+    spaces = [{
+        "id": "bay_01", "operator_label": "Bay-01", "space_type": "STANDARD",
+        "polygon_normalized": [{"x": 0.40, "y": 0.30}, {"x": 0.55, "y": 0.30}, {"x": 0.55, "y": 0.45}, {"x": 0.40, "y": 0.45}],
+    }]
+    engine = ParkingOccupancyEngine(base_config, spaces, video_width=1000, video_height=1000)
+    parked = VehicleDetection(class_id=2, class_name="car", confidence=0.88,
+                              bbox_xyxy=(400.0, 300.0, 550.0, 450.0), track_id=1, center_xy=(475.0, 375.0))
+    passing = VehicleDetection(class_id=2, class_name="car", confidence=0.93,
+                               bbox_xyxy=(100.0, 150.0, 950.0, 900.0), track_id=2, center_xy=(525.0, 525.0))
+    for f in range(1, 4):
+        engine.process_frame(f, f * 0.033, [parked])
+    for f in range(4, 40):
+        res = engine.process_frame(f, f * 0.033, [passing])
+    assert res.bay_states["bay_01"].current_state == OccupancyState.OCCLUDED
+    assert res.vacant_count == 0
+    # once the view is clear and the car really has gone, the bay becomes vacant
+    for f in range(40, 50):
+        res = engine.process_frame(f, f * 0.033, [])
+    assert res.bay_states["bay_01"].current_state == OccupancyState.VACANT
+
+
 @pytest.mark.requires_local_assets(VEHICLE_WEIGHTS)
 def test_vehicle_detector_checkpoint_validation():
     """Verify LocalVehicleDetector validates checkpoint integrity and class mapping."""

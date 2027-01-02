@@ -166,7 +166,7 @@ export default function OperationsDashboard() {
               <h1 className="text-xl font-semibold">Road inspection</h1>
               {runningId ? <>
                 <Loader2 className="animate-spin text-brand" size={17} />
-                <p role="status">{progress?.message || activeSession.processing_state} · {progress?.processed_frames || activeSession.sampled_frames_count || 0} frames</p>
+                <p role="status">{progress?.message || `${activeSession.processing_state} · ${activeSession.sampled_frames_count || 0} frames`}{progress?.message && progress.total_frames ? ` of ${progress.total_frames}` : ''}</p>
                 <button className="ml-auto text-accent-red" onClick={async () => {
                   try { await cancelSession(runningId); } catch (err) { setError(String(err)); }
                   await loadSessionData(runningId);

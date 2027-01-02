@@ -80,22 +80,50 @@ def mcnemar(baseline: list[bool], other: list[bool]) -> dict:
     return {"only_baseline_right": only_base, "only_this_model_right": only_other, "p_value": p}
 
 
+def count_passes(reader) -> list[int]:
+    """Count whole-crop and row reads, for readers that expose them."""
+    calls = []
+    for method in ("_run_rapidocr_on_view", "_read_row"):
+        inner = getattr(reader, method, None)
+        if inner is None:
+            continue
+        calls = calls or [0]
+
+        def counted(view, inner=inner):
+            calls[0] += 1
+            return inner(view)
+
+        setattr(reader, method, counted)
+    return calls
+
+
 def compare(rows: list, readers: dict, load) -> dict:
     """readers: name -> object with recognize(image).raw_text. The first name is the baseline."""
     images = [load(path) for path, _, _ in rows]
     references = [reference for _, reference, _ in rows]
     layouts = sorted({layout for _, _, layout in rows})
     models, right = {}, {}
-    for name, reader in readers.items():
+    passes = {name: count_passes(reader) for name, reader in readers.items()}
+    for reader in readers.values():
         reader.recognize(images[0])  # warm-up, not timed
-        raw, seconds = [], []
-        for image in images:
+    for counter in passes.values():
+        counter[:] = [0] * len(counter)
+    raw, seconds = {name: [] for name in readers}, {name: [] for name in readers}
+    splits = dict.fromkeys(readers, 0)
+    # Readers take turns on each crop, so a busy machine slows all of them alike.
+    for image in images:
+        for name, reader in readers.items():
             started = time.perf_counter()
-            text = reader.recognize(image).raw_text
-            seconds.append(time.perf_counter() - started)
-            raw.append(text)
-        texts = {"raw": [normalize_plate_text(t) for t in raw], "cleaned": [cleaned(t) for t in raw]}
-        models[name] = {"median_ms_per_crop": round(1000 * statistics.median(seconds), 2),
+            read = reader.recognize(image)
+            seconds[name].append(time.perf_counter() - started)
+            raw[name].append(read.raw_text)
+            splits[name] += getattr(read, "whole_crop_raw_text", None) is not None
+    for name in readers:
+        texts = {"raw": [normalize_plate_text(t) for t in raw[name]], "cleaned": [cleaned(t) for t in raw[name]]}
+        models[name] = {"median_ms_per_crop": round(1000 * statistics.median(seconds[name]), 2),
+                        "mean_ms_per_crop": round(1000 * statistics.fmean(seconds[name]), 2),
+                        "crops_read_by_rows": splits[name],
+                        "reader_passes_per_crop": round(passes[name][0] / len(images), 2) if passes[name] else None,
                         "empty_reads": sum(not t for t in texts["raw"])}
         for kind, reads in texts.items():
             right[name, kind] = [a == b for a, b in zip(references, reads)]
@@ -104,7 +132,13 @@ def compare(rows: list, readers: dict, load) -> dict:
                 layout: scores(*zip(*[(a, b) for a, b, (_, _, own) in zip(references, reads, rows) if own == layout]))
                 for layout in layouts}
     baseline, *others = readers
-    paired = {name: {kind: mcnemar(right[baseline, kind], right[name, kind]) for kind in ("raw", "cleaned")}
+    def pick(values, layout):
+        return [v for v, (_, _, own) in zip(values, rows) if own == layout]
+
+    paired = {name: {kind: {**mcnemar(right[baseline, kind], right[name, kind]),
+                            "by_layout": {layout: mcnemar(pick(right[baseline, kind], layout),
+                                                          pick(right[name, kind], layout)) for layout in layouts}}
+                     for kind in ("raw", "cleaned")}
               for name in others}
     return {"baseline": baseline, "models": models, "paired_with_baseline": paired}
 
@@ -117,7 +151,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--labels", type=Path, required=True, help="synthetic train.tsv, or dev.tsv")
     parser.add_argument("--model", action="append", required=True,
-                        help="NAME=pinned, or NAME=models/... for a trained ONNX; first is the baseline")
+                        help="NAME=pinned or NAME=models/... (trained ONNX), optionally +split; first is the baseline")
     parser.add_argument("--model-dir", default="models/rapidocr")
     parser.add_argument("--output", type=Path, required=True, help="new .json under outputs/")
     parser.add_argument("--owner-approved-dev", action="store_true")
@@ -139,10 +173,13 @@ def main(argv=None) -> int:
 
     readers, files = {}, {}
     for name, spec in specs.items():
-        extra = {}
+        spec, _, option = spec.partition("+")
+        if option not in ("", "split"):
+            parser.error("the only option is +split")
+        extra = {"split_two_line": option == "split"}
         path = ROOT / args.model_dir / PINNED_RECOGNIZER if spec == "pinned" else ROOT / spec
         if spec != "pinned":
-            extra = {"rec_model_path": spec, "rec_model_sha256": sha256(path)}
+            extra |= {"rec_model_path": spec, "rec_model_sha256": sha256(path)}
         readers[name] = RapidOcrPlateRecognizer(model_dir=args.model_dir, repo_root=ROOT, **extra)
         files[name] = {"sha256": sha256(path), "megabytes": round(path.stat().st_size / 1e6, 2)}
 

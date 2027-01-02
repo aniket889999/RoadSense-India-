@@ -30,6 +30,8 @@ class OcrRead:
     raw_text: str
     confidence: float | None
     review_only: bool = False
+    # Set only when the opt-in two-line split produced raw_text: what the unsplit reader read.
+    whole_crop_raw_text: str | None = None
 
 
 class PlateDetector(Protocol):

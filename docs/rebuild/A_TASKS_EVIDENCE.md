@@ -29,6 +29,13 @@ same as in the minimal bundle.
 **Reader comparison script** (`scripts/compare_readers.py`): tested with fake readers and run once on 100
 synthetic plates. No real crops.
 
+**Two-line split (R4, opt-in, off by default).** `src/anpr/two_line.py` finds the gap between rows and the
+reader recognises each row directly; with no clear gap, or an empty row, the whole-crop read stays, and it
+is kept beside the split read. Same 100 synthetic plates (seed 404), pinned model, raw exact: two-line
+20/52 to 47/52, CER 18.9% to 1.2%; single-line unchanged at 16/48. Mean time per crop 412 to 426 ms,
+reads per crop 1.0 to 2.04. The method was chosen on seed 777. **Synthetic only: nothing is shown for real
+photos.** Skewed, stacked or framed real plates are untested, and the app has no switch for it yet.
+
 ANPR tests on the A3/A5 branch: 238 passed in the application `.venv`.
 
 **Do not push `2d08410`** (`claude/a1-ci-fixes`, local) or its copies on `claude/a1-green-ci`: it is the first

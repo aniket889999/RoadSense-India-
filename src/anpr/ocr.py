@@ -19,6 +19,7 @@ from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from src.anpr.two_line import find_row_cut, split_rows
 from src.anpr.detector import (
     ENV_ANPR_DEVICE,
     _compute_file_sha256,
@@ -413,6 +414,7 @@ class RapidOcrPlateRecognizer:
         review_only: bool = True,
         rec_model_path: Optional[str] = None,
         rec_model_sha256: Optional[str] = None,
+        split_two_line: bool = False,
     ) -> None:
         raw_crop_view = (
             os.environ.get(ENV_OCR_CROP_VIEW, "resized_bgr")
@@ -471,6 +473,7 @@ class RapidOcrPlateRecognizer:
         self.languages = ("en",)
         self.crop_view = validated_crop_view
         self.review_only = bool(review_only)
+        self.split_two_line = bool(split_two_line)
         self._engine = engine
 
     def _run_rapidocr_on_view(self, view_image: np.ndarray) -> OcrRead:
@@ -516,6 +519,31 @@ class RapidOcrPlateRecognizer:
 
         return OcrRead(raw_text="", confidence=None)
 
+    def _read_row(self, row_image: np.ndarray) -> OcrRead:
+        """One line of text, so recognise it directly: running text detection again damages it."""
+        try:
+            found, _ = self._engine(row_image, use_det=False, use_cls=False, use_rec=True)
+        except Exception as exc:
+            raise RuntimeUnavailable(f"RapidOCR row recognition failed: {exc}") from exc
+        if not found:
+            return OcrRead(raw_text="", confidence=None)
+        height, width = row_image.shape[:2]
+        box = [[0, 0], [width, 0], [width, height], [0, height]]
+        return order_and_merge_ocr_detections([(box, found[0][0], found[0][1])])
+
+    def _read_rows(self, view_image: np.ndarray, whole: OcrRead) -> OcrRead:
+        """Read the two rows separately; keep the whole-crop read unless both rows give text."""
+        cut = find_row_cut(view_image)
+        if cut is None:
+            return whole
+        rows = [self._read_row(row) for row in split_rows(view_image, cut)]
+        if not all(row.raw_text.strip() for row in rows):
+            return whole
+        scores = [row.confidence for row in rows]
+        return OcrRead(raw_text=" ".join(row.raw_text.strip() for row in rows),
+                       confidence=None if None in scores else min(scores),
+                       whole_crop_raw_text=whole.raw_text)
+
     def recognize(self, plate_bgr: np.ndarray) -> OcrRead:
         """Run offline RapidOCR on the configured bounded crop view."""
         validate_bgr_image(plate_bgr, label="plate_bgr")
@@ -528,6 +556,10 @@ class RapidOcrPlateRecognizer:
             if fallback_read.raw_text.strip():
                 read = fallback_read
 
+        if self.split_two_line:
+            read = self._read_rows(primary_image, read)
+
         if self.review_only:
-            return OcrRead(raw_text=read.raw_text, confidence=None, review_only=True)
+            return OcrRead(raw_text=read.raw_text, confidence=None, review_only=True,
+                           whole_crop_raw_text=read.whole_crop_raw_text)
         return read

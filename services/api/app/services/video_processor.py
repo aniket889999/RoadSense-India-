@@ -117,7 +117,7 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                 expected = min(request.max_frames, math.ceil(seconds * rate))
                 model, info = await asyncio.to_thread(get_verified_model)
                 cfg = load_bytetrack_config(REPO_ROOT / "configs/tracking/bytetrack_default.yaml")
-                tracker = ByteTrackAdapter(cfg)
+                tracker = ByteTrackAdapter(cfg, frame_rate=rate)
                 opts = FrameProcessingOptions(target_fps=rate, start_seconds=request.window_start_seconds,
                     max_duration_seconds=seconds, max_frames=request.max_frames)
                 if not await transition(db, sid, ("validating",), "detecting",

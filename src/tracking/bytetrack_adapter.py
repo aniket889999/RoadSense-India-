@@ -9,6 +9,7 @@ from verified human incident candidates.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,8 @@ import yaml
 
 from ultralytics.engine.results import Boxes
 from ultralytics.trackers.byte_tracker import BYTETracker
+
+from src.tracking.isolated_ids import isolated_track_class
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,8 @@ def _create_args_namespace(cfg: ByteTrackConfig) -> types.SimpleNamespace:
         new_track_thresh=cfg.new_track_thresh,
         track_buffer=cfg.track_buffer,
         match_thresh=cfg.match_thresh,
-        fuse_score=True,
+        # Score fusion would demand IoU >= 0.67 at confidence 0.3, which a weak, moving pothole never meets.
+        fuse_score=False,
         gmc_method="none",
         proximity_thresh=0.5,
         appearance_thresh=0.25,
@@ -111,17 +115,25 @@ def load_bytetrack_config(config_path: Path | str) -> ByteTrackConfig:
 class ByteTrackAdapter:
     """Stateful adapter wrapping Ultralytics BYTETracker for a single drive session."""
 
-    def __init__(self, config: ByteTrackConfig):
+    def __init__(self, config: ByteTrackConfig, frame_rate: Optional[float] = None):
         self.config = config
         self._args = _create_args_namespace(config)
-        self._tracker = BYTETracker(self._args)
+        if frame_rate:  # track_buffer is written for config.fps; keep the same duration at the sampled rate
+            self._args.track_buffer = max(1, round(config.track_buffer * frame_rate / config.fps))
+        self._ids = itertools.count(1)
+        self._tracker = self._new_tracker()
         self._tracks: Dict[int, TrackSummary] = {}
         self._last_timestamp: float = -1.0
         self._last_frame_number: int = -1
 
+    def _new_tracker(self) -> BYTETracker:
+        tracker = BYTETracker(self._args)
+        tracker.track_class = isolated_track_class(self._ids)  # IDs are never reused, even after a reset
+        return tracker
+
     def reset(self) -> None:
         """Reset internal tracker state when a new session starts or discontinuity occurs."""
-        self._tracker = BYTETracker(self._args)
+        self._tracker = self._new_tracker()
         self._tracks.clear()
         self._last_timestamp = -1.0
         self._last_frame_number = -1

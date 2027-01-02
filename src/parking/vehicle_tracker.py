@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,7 @@ from ultralytics.engine.results import Boxes
 from ultralytics.trackers.byte_tracker import BYTETracker
 
 from src.parking.occupancy_contracts import VehicleDetection
+from src.tracking.isolated_ids import isolated_track_class
 
 logger = logging.getLogger(__name__)
 
@@ -187,13 +189,16 @@ class ParkingByteTracker:
             appearance_thresh=0.25,
             with_reid=False,
         )
+        self._ids = itertools.count(1)
         self._tracker = self._new_tracker()
         self._last_frame_idx: int = -1
 
     def _new_tracker(self) -> BYTETracker:
         """Build a tracker with the published Ultralytics signature; fail closed otherwise."""
         try:
-            return BYTETracker(self._args)
+            tracker = BYTETracker(self._args)
+            tracker.track_class = isolated_track_class(self._ids)
+            return tracker
         except TypeError as e:
             raise RuntimeError(f"Incompatible BYTETracker constructor: {e}") from e
 

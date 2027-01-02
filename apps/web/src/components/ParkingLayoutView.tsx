@@ -638,11 +638,14 @@ export function ParkingLayoutView() {
                     <span>Edit Vertices</span>
                   </button>
 
-                  {currentPoints.length > 0 && (
+                  {/* Shown for the whole drawing session (not only after the first vertex) so the toolbar
+                      never changes height between clicks and the canvas does not jump under the cursor. */}
+                  {(drawingMode === 'draw_space' || drawingMode === 'draw_approach' || currentPoints.length > 0) && (
                     <>
                       <button
                         onClick={() => setCurrentPoints((prev) => prev.slice(0, -1))}
-                        className="flex items-center space-x-1 px-2.5 py-1.5 rounded bg-command-elevated text-command-muted hover:text-command-text"
+                        disabled={currentPoints.length === 0}
+                        className="flex items-center space-x-1 px-2.5 py-1.5 rounded bg-command-elevated text-command-muted hover:text-command-text disabled:opacity-50"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Undo Point</span>

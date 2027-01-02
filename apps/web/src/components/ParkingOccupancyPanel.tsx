@@ -1116,7 +1116,7 @@ export function ParkingOccupancyPanel({
                         >
                           <div className="flex items-center justify-between">
                             <div className="flex items-center space-x-2">
-                              <span className="font-bold text-command-text">{label}</span>
+                              <span className="font-bold text-command-text">{item.operator_label || label}</span>
                               <span className="text-[10px] font-mono text-command-muted">
                                 {item.space_type}
                               </span>
@@ -1238,7 +1238,7 @@ export function ParkingOccupancyPanel({
                       </div>
                       <div>
                         <span>Transitions Count:</span>{' '}
-                        <strong className="text-command-text">{inspectedBay.transitions_count}</strong>
+                        <strong className="text-command-text">{inspectedBay.transitions_count ?? '—'}</strong>
                       </div>
                       {inspectedBay.last_vehicle_track_id && (
                         <div className="col-span-2">

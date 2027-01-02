@@ -351,7 +351,8 @@ export interface BaySummaryItem {
   space_type: SpaceType;
   final_state: BayOccupancyState;
   final_confidence: number;
-  transitions_count: number;
+  // Not recorded per bay by the current job pipeline; null when unavailable.
+  transitions_count?: number | null;
   last_vehicle_track_id?: number | null;
 }
 

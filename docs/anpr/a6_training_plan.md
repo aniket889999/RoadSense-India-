@@ -56,7 +56,15 @@ notebook saves `pip freeze`.
 - Report exact match and CER, raw and cleaned, by one-line and two-line, with latency and size.
   Compare exact match with McNemar's test.
 - R2 replaces nothing unless it beats R0 on `dev`. Calibration, shift and held-out sets are not used.
-- The paired comparison script is **not written yet**.
+
+```bash
+python scripts/compare_readers.py --labels SET/train.tsv --model current=pinned --model r2=models/anpr_ocr/recognizer.onnx --output outputs/ocr_runs/compare_r2.json
+```
+
+The first model is the baseline. The report gives raw and cleaned exact match and CER, by layout, with
+latency, size, McNemar p-values and hashes, and no plate text. It reads synthetic sets, or a `dev.tsv`
+with `--owner-approved-dev`, and refuses calibration, shift and held-out folders. **Not covered yet:**
+breakdown by blur, angle or light, and the Witvix validation crops, which are not in `dev.tsv` form.
 
 ## Risks
 - The synthetic font is not the real number plate typeface, so gains may not carry to real plates.

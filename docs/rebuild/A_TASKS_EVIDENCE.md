@@ -26,7 +26,10 @@ None is merged.
 names or secrets; it also carries unrelated scripts, pothole configs and macOS locks. Its run code is the
 same as in the minimal bundle.
 
-ANPR tests on the A3/A5 branch: 234 passed in the application `.venv`.
+**Reader comparison script** (`scripts/compare_readers.py`): tested with fake readers and run once on 100
+synthetic plates. No real crops.
+
+ANPR tests on the A3/A5 branch: 238 passed in the application `.venv`.
 
 **Do not push `2d08410`** (`claude/a1-ci-fixes`, local) or its copies on `claude/a1-green-ci`: it is the first
 version of the migration test fix and conflicts with `bc3d235`, which replaces it.

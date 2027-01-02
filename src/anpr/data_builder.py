@@ -77,6 +77,7 @@ def export_crops(rows_by_image: dict[str, list[dict]], image_dir: Path, output: 
     The hash of the sheet's image name keeps a/car.jpg, b/car.jpg and a/car.png apart.
     """
     lines: dict[str, list[str]] = {split: [] for split in EXPORTED_SETS}
+    layouts: list[str] = []
     for name, rows in sorted(rows_by_image.items()):
         split = rows[0]["set"].strip()
         if split not in EXPORTED_SETS:
@@ -95,8 +96,10 @@ def export_crops(rows_by_image: dict[str, list[dict]], image_dir: Path, output: 
             (output / split).mkdir(parents=True, exist_ok=True)
             upright.crop(tuple(int(round(v)) for v in box)).save(output / relative)
             lines[split].append(f"{relative}\t{reference(row)}")
+            layouts.append(f"{relative}\t{(row.get('plate_layout') or '').strip() or 'unknown'}\n")
     for split, entries in lines.items():
         (output / f"{split}.tsv").write_text("".join(f"{e}\n" for e in entries), encoding="utf-8")
+    (output / "layouts.tsv").write_text("".join(layouts), encoding="utf-8")
     return {split: len(entries) for split, entries in lines.items()}
 
 

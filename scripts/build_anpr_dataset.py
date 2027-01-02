@@ -49,14 +49,16 @@ def synth(args) -> int:
     output = _new_output(args.output)
     (output / "images").mkdir()
     combined = hashlib.sha256()
-    lines = []
+    lines, layouts = [], []
     for index in range(args.count):
         sample = generate_plate(args.seed, index, args.font)
         relative = f"images/{index:06d}.png"
         sample.image.save(output / relative)
         combined.update(sample.image.tobytes() + sample.text.encode())
         lines.append(f"{relative}\t{sample.text}\n")
+        layouts.append(f"{relative}\t{sample.layout}\n")
     (output / "train.tsv").write_text("".join(lines), encoding="utf-8")
+    (output / "layouts.tsv").write_text("".join(layouts), encoding="utf-8")
     card = {"kind": "synthetic", "seed": args.seed, "count": args.count, "pillow": PIL.__version__,
             "font": Path(args.font).name if args.font else "Pillow default", "content_sha256": combined.hexdigest()}
     (output / "card.json").write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")

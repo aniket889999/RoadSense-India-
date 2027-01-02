@@ -6401,6 +6401,12 @@
             "title": "Detailed",
             "default": false
           },
+          "grid": {
+            "type": "boolean",
+            "title": "Grid",
+            "description": "Add four overlapping crops to the detailed full-frame views.",
+            "default": false
+          },
           "confidence_threshold": {
             "type": "number",
             "maximum": 1.0,

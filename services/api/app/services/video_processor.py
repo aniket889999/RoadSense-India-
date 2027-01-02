@@ -62,7 +62,7 @@ def _sample(model, tracker, sid, sha, sample, request, folder, encoder):
     index, timestamp, frame = sample
     candidates = detect_road_boxes(model, frame, request.confidence_threshold,
                                    request.iou_threshold, settings.ROADSENSE_DEVICE,
-                                   detailed=request.detailed)
+                                   detailed=request.detailed or request.grid, grid=request.grid)
     rows = [dict(box, id=str(uuid.uuid4()), frame_index=index, timestamp_seconds=timestamp,
                  track_id=None) for box in candidates]
     matches = tracker.update(frame_number=index, timestamp_seconds=timestamp, detections=rows,
@@ -134,7 +134,9 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                             if encoder is None:
                                 height, width = sample[2].shape[:2]
                                 encoder = FFmpegStreamEncoder(folder / "annotated_replay.mp4", width, height, rate)
-                                replay = ReplayMarkers(encoder, request.confidence_threshold)
+                                # Limit the life of low-score grid estimates in crowded scenes.
+                                replay = ReplayMarkers(encoder, request.confidence_threshold,
+                                                       max_age=.24 if request.grid else .65)
                             chunk = await asyncio.to_thread(_sample, model, tracker, sid, info.checkpoint_sha256,
                                                            sample, request, folder, replay)
                             rows.extend(chunk)
@@ -178,11 +180,12 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                         confidence_threshold=request.confidence_threshold, iou_threshold=request.iou_threshold,
                         privacy_masked=request.apply_privacy_mask, sample_times=frame_times, replay_fps=rate,
                         window_start_seconds=request.window_start_seconds, request=request.model_dump(),
-                        proposal_filter="wide_low_score_v1" if request.detailed else None,
+                        proposal_filter="wide_low_score_v1" if request.detailed or request.grid else None,
                         overlay_version=2, marked_frames=replay.visible_frames,
                         motion_frames=replay.motion_frames, marker_counts=replay.display_counts,
                         motion_max_seconds=replay.max_age,
-                        views=["square", "luminance", "mirror"] if request.detailed else ["native"],
+                        views=(["square", "luminance", "mirror"] if request.detailed or request.grid else ["native"]),
+                        grid="overlap_2x2_v1" if request.grid else None,
                         tracked_count=sum(d["track_id"] is not None for d in rows), candidate_events=len(events))
                     # Cancellation and publication race on the same DB row. Only the
                     # winning transaction may make evidence available for download.

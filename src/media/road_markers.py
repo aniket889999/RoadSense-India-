@@ -8,9 +8,24 @@ import numpy as np
 _FIELDS = ("x_min", "y_min", "x_max", "y_max")
 
 
-def detect_road_boxes(model, frame, threshold, iou, device, *, detailed):
-    """Map model outputs back to the oriented frame before merging overlapping views."""
+def _tile_windows(width, height):
+    # 2x2 windows with a quarter frame of overlap at each internal seam.
+    w, h = (5 * width + 7) // 8, (5 * height + 7) // 8
+    return [(x, y, w, h) for y in (0, height - h) for x in (0, width - w)]
+
+
+def detect_road_boxes(model, frame, threshold, iou, device, *, detailed, grid=False):
+    full, tiles = predict_views(model, frame, threshold, iou, device, detailed=detailed, grid=grid)
+    if grid:
+        return merge_grid(full, tiles, iou)
+    return merge_views(full, iou) if detailed else full
+
+
+def predict_views(model, frame, threshold, iou, device, *, detailed, grid):
+    """Return separate full-frame and tile proposals in oriented source pixels."""
+    detailed = detailed or grid
     h, w = frame.shape[:2]
+    windows = _tile_windows(w, h) if grid and min(h, w) >= 64 else []
     if detailed:
         # The detector was trained on square road images. Include a luminance
         # view for low contrast, and undo the mirrored view in source pixels.
@@ -19,20 +34,34 @@ def detect_road_boxes(model, frame, threshold, iou, device, *, detailed):
         source = [square, gray, cv2.flip(square, 1)]
     else:
         source = frame.copy()
+    if windows:
+        for x, y, tw, th in windows:
+            crop = frame[y:y + th, x:x + tw]
+            source.append(cv2.resize(crop, (640, 640), interpolation=cv2.INTER_LINEAR))
     results = model.predict(source=source, conf=threshold, iou=iou, imgsz=640,
                             device=device, verbose=False)
-    if len(results) != (3 if detailed else 1) or any(r.boxes is None for r in results):
+    full_count = 3 if detailed else 1
+    if len(results) != full_count + len(windows) or any(r.boxes is None for r in results):
         raise RuntimeError("Road detector returned incomplete results")
-    candidates = []
+    full, tiles = [], []
     for view, result in enumerate(results):
         for box in result.boxes:
             x1, y1, x2, y2 = map(float, box.xyxy[0].tolist())
             score = float(box.conf[0].item())
             if not np.isfinite([x1, y1, x2, y2, score]).all() or not threshold <= score <= 1:
                 continue
-            if view == 2:
-                x1, x2 = 640 - x2, 640 - x1
-            if detailed:
+            tile = view >= full_count
+            if tile:
+                left, top, tw, th = windows[view - full_count]
+                # A box clipped by an internal seam is better covered by a neighbour.
+                if ((left and x1 < 4) or (top and y1 < 4) or
+                        (left + tw < w and x2 > 636) or (top + th < h and y2 > 636)):
+                    continue
+                x1, x2 = left + x1*tw/640, left + x2*tw/640
+                y1, y2 = top + y1*th/640, top + y2*th/640
+            elif detailed:
+                if view == 2:
+                    x1, x2 = 640 - x2, 640 - x1
                 x1, y1, x2, y2 = x1*w/640, y1*h/640, x2*w/640, y2*h/640
             x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
             if x2 <= x1 or y2 <= y1:
@@ -41,9 +70,14 @@ def detect_road_boxes(model, frame, threshold, iou, device, *, detailed):
             # broad outline over multiple lanes obscures the smaller proposals.
             if detailed and score < .20 and (x2-x1 > .36*w or y2-y1 > .30*h):
                 continue
+            candidates = tiles if tile else full
             candidates.append(dict(x_min=x1, y_min=y1, x_max=x2, y_max=y2,
                                    confidence=score, class_id=int(box.cls[0].item())))
-    if not detailed or not candidates:
+    return full, tiles
+
+
+def merge_views(candidates, iou):
+    if not candidates:
         return candidates
     rects = [[d['x_min'], d['y_min'], d['x_max']-d['x_min'], d['y_max']-d['y_min']] for d in candidates]
     keep = cv2.dnn.NMSBoxes(rects, [d['confidence'] for d in candidates], 0., iou)
@@ -61,6 +95,43 @@ def _overlap(a, b):
     u, v, s, z = (b[k] for k in _FIELDS)
     intersection = max(0, min(r,s)-max(x,u)) * max(0, min(t,z)-max(y,v))
     return intersection / max(1., min((r-x)*(t-y), (s-u)*(z-v)))
+
+
+def _refine_boxes(candidates, iou):
+    # A second view can correct the edges of a detection. Keep the best
+    # observed score rather than adding correlated scores from the same frame.
+    seeds = merge_views(candidates, iou)
+    groups = [[] for _ in seeds]
+    for candidate in candidates:
+        matches = []
+        for i, seed in enumerate(seeds):
+            ratio_x = (candidate["x_max"] - candidate["x_min"]) / (seed["x_max"] - seed["x_min"])
+            ratio_y = (candidate["y_max"] - candidate["y_min"]) / (seed["y_max"] - seed["y_min"])
+            overlap = _overlap(seed, candidate)
+            if candidate is seed:
+                matches = [(2., i)]
+                break
+            if overlap >= .65 and .5 < ratio_x < 2 and .5 < ratio_y < 2:
+                matches.append((overlap, i))
+        if matches:
+            groups[max(matches)[1]].append(candidate)
+    refined = []
+    for seed, group in zip(seeds, groups):
+        weight = sum(b["confidence"] for b in group)
+        if len(group) <= 1 or weight <= 0:
+            refined.append(seed)
+            continue
+        coords = {k: sum(b[k] * b["confidence"] for b in group) / weight for k in _FIELDS}
+        refined.append(dict(seed, **coords))
+    return refined
+
+
+def merge_grid(full, tiles, iou):
+    """Retain whole-frame proposals. Add only distinct local observations."""
+    base = _refine_boxes(full, iou)
+    extra = [b for b in _refine_boxes(tiles, iou)
+             if not any(_overlap(b, other) >= .5 for other in base)]
+    return sorted(base + extra, key=lambda b: -b["confidence"])
 
 
 def _move(previous, current, box, scale):

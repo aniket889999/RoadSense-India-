@@ -104,6 +104,7 @@ export interface DriveSession {
     motion_frames?: number;
     motion_max_seconds?: number;
     views?: string[];
+    grid?: string | null;
     git_sha: string;
     device: string;
     confidence_threshold: number;

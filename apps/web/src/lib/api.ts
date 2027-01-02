@@ -89,6 +89,8 @@ export async function triggerProcessing(
   sessionId: string,
   params: {
     confidence_threshold?: number;
+    grid?: boolean;
+    detailed?: boolean;
     iou_threshold?: number;
     sampling_fps?: number;
     max_frames?: number;
@@ -102,7 +104,8 @@ export async function triggerProcessing(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       confidence_threshold: params.confidence_threshold ?? 0.10,
-      detailed: (params.confidence_threshold ?? 0.10) <= 0.10,
+      detailed: params.detailed ?? (params.confidence_threshold ?? 0.10) <= 0.10,
+      grid: params.grid ?? false,
       iou_threshold: params.iou_threshold ?? 0.45,
       sampling_fps: params.sampling_fps ?? 30,
       max_frames: params.max_frames ?? 900,
@@ -265,10 +268,10 @@ export function getEvidenceUrl(sessionId: string, eventId: string) {
   return `${API_BASE}/api/v1/sessions/${sessionId}/events/${eventId}/evidence`;
 }
 
-export async function reprocessDrive(sessionId: string, confidence: number): Promise<string> {
+export async function reprocessDrive(sessionId: string, confidence: number, grid = false): Promise<string> {
   const res = await fetch(`${API_BASE}/api/v1/sessions/${sessionId}/rerun`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({confidence_threshold: confidence, detailed: confidence <= 0.10, sampling_fps: 30, max_frames: 900}),
+    body: JSON.stringify({confidence_threshold: confidence, detailed: grid || confidence <= 0.10, grid, sampling_fps: 30, max_frames: 900}),
   });
   if (!res.ok) throw new Error(await errorDetail(res, 'Failed to start a new inspection.'));
   return (await res.json()).session_id;

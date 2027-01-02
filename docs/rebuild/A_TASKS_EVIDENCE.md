@@ -36,6 +36,13 @@ is kept beside the split read. Same 100 synthetic plates (seed 404), pinned mode
 reads per crop 1.0 to 2.04. The method was chosen on seed 777. **Synthetic only: nothing is shown for real
 photos.** Skewed, stacked or framed real plates are untested, and the app has no switch for it yet.
 
+**Two-line split on real development plates** (Witvix train and validation, ground-truth boxes, method
+unchanged since commit `32e4987`; test rows dropped unread; `publisher_mixed` labels, mainly trucks).
+Raw exact, current to split: validation two-line 24/63 to 34/63 (gained 13, lost 3, p=0.021), train
+two-line 116/284 to 149/284 (gained 52, lost 19, p=0.0001). Cleaned: 33 to 39 (p=0.15) and 155 to 180.
+Single-line: validation raw 14 to 14, cleaned 20 to 19; train 36 to 38. This is agreement with those
+labels on crops, not full-pipeline or passenger-car accuracy, and the split stays off by default.
+
 ANPR tests on the A3/A5 branch: 238 passed in the application `.venv`.
 
 **Do not push `2d08410`** (`claude/a1-ci-fixes`, local) or its copies on `claude/a1-green-ci`: it is the first

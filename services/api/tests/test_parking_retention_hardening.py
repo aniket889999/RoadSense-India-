@@ -169,8 +169,8 @@ def test_visual_overlay_exact_and_decoded_color_measurements(tmp_path):
     annotator = ParkingVideoAnnotator(render_cfg)
 
     # 1. Exact raw configured colors
-    assert render_cfg.occupied_color_bgr == [0, 0, 255]    # Red
-    assert render_cfg.vacant_color_bgr == [0, 255, 0]      # Green
+    assert render_cfg.occupied_color_bgr == [0, 255, 0]    # Green
+    assert render_cfg.vacant_color_bgr == [0, 0, 255]      # Red
     assert render_cfg.occluded_color_bgr == [0, 165, 255]  # Amber/Orange
     assert render_cfg.unknown_color_bgr == [128, 128, 128] # Grey
 
@@ -199,11 +199,11 @@ def test_visual_overlay_exact_and_decoded_color_measurements(tmp_path):
     )
 
     # Measure BGR in interior regions
-    b1_mean = np.mean(rendered[100:300, 70:230], axis=(0, 1)) # Red OCCUPIED
-    assert b1_mean[2] > b1_mean[0] # R > B
+    b1_mean = np.mean(rendered[100:300, 70:230], axis=(0, 1)) # Green OCCUPIED
+    assert b1_mean[1] > b1_mean[0] # G > B
 
-    b2_mean = np.mean(rendered[100:300, 320:480], axis=(0, 1)) # Green VACANT
-    assert b2_mean[1] > b2_mean[0] # G > B
+    b2_mean = np.mean(rendered[100:300, 320:480], axis=(0, 1)) # Red VACANT
+    assert b2_mean[2] > b2_mean[0] # R > B
 
     b3_mean = np.mean(rendered[100:300, 570:730], axis=(0, 1)) # Amber OCCLUDED
     assert b3_mean[2] > b3_mean[0] and b3_mean[1] > b3_mean[0] # R>B and G>B

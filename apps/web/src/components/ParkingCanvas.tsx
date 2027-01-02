@@ -3,6 +3,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import {
   ApproachZone,
+  BaySummaryItem,
   CalibrationStatus,
   LayoutRevisionStatus,
   LayoutValidationError,
@@ -25,6 +26,7 @@ interface ParkingCanvasProps {
   status: LayoutRevisionStatus;
   calibrationStatus: CalibrationStatus;
   parkingSpaces: ParkingSpace[];
+  occupancy?: Record<string, BaySummaryItem> | null;
   approachZones: ApproachZone[];
   selectedSpaceId: string | null;
   drawingMode: DrawingMode;
@@ -40,7 +42,7 @@ interface ParkingCanvasProps {
 const STATUS_COLORS: Record<LayoutRevisionStatus, { stroke: string; fill: string; badge: string }> = {
   DRAFT: { stroke: '#3B82F6', fill: 'rgba(59, 130, 246, 0.20)', badge: 'bg-blue-500/20 text-blue-600 border-blue-200' },
   PENDING_REVIEW: { stroke: '#F59E0B', fill: 'rgba(245, 158, 11, 0.20)', badge: 'bg-amber-500/20 text-amber-600 border-amber-200' },
-  VERIFIED: { stroke: '#10B981', fill: 'rgba(16, 185, 129, 0.20)', badge: 'bg-emerald-500/20 text-emerald-600 border-emerald-200' },
+  VERIFIED: { stroke: '#3B82F6', fill: 'rgba(59, 130, 246, 0.20)', badge: 'bg-emerald-500/20 text-emerald-600 border-emerald-200' },
   SUPERSEDED: { stroke: '#6B7280', fill: 'rgba(107, 114, 128, 0.15)', badge: 'bg-gray-500/20 text-gray-500 border-gray-500/30' },
   INVALIDATED: { stroke: '#EF4444', fill: 'rgba(239, 68, 68, 0.20)', badge: 'bg-red-500/20 text-red-600 border-red-200' },
 };
@@ -54,6 +56,7 @@ export function ParkingCanvas({
   status,
   calibrationStatus,
   parkingSpaces,
+  occupancy,
   approachZones,
   selectedSpaceId,
   drawingMode,
@@ -239,17 +242,17 @@ export function ParkingCanvas({
       }
       ctx.closePath();
 
-      ctx.lineWidth = isSelected ? 3 : 2;
-      ctx.strokeStyle = hasError
-        ? ERROR_COLOR.stroke
-        : isSelected
-        ? SELECTED_COLOR.stroke
-        : statusStyle.stroke;
-      ctx.fillStyle = hasError
-        ? ERROR_COLOR.fill
-        : isSelected
-        ? SELECTED_COLOR.fill
-        : statusStyle.fill;
+      const state = occupancy && sp.active
+        ? (sp.id && occupancy[sp.id]?.final_state) || 'UNKNOWN'
+        : null;
+      const style = state === 'OCCUPIED' ? {stroke: '#00ff00', fill: 'rgba(0,255,0,.32)'}
+        : state === 'VACANT' ? {stroke: '#ff0000', fill: 'rgba(255,0,0,.26)'}
+        : state === 'OCCLUDED' ? {stroke: '#ffa500', fill: 'rgba(255,165,0,.30)'}
+        : state ? {stroke: '#aaa', fill: 'rgba(128,128,128,.24)'}
+        : hasError ? ERROR_COLOR : isSelected ? SELECTED_COLOR : statusStyle;
+      ctx.lineWidth = isSelected || state ? 3 : 2;
+      ctx.strokeStyle = style.stroke;
+      ctx.fillStyle = style.fill;
       ctx.fill();
       ctx.stroke();
 
@@ -266,19 +269,25 @@ export function ParkingCanvas({
 
       // Draw Badge / Label
       ctx.font = 'bold 11px monospace';
-      const labelText = sp.operator_label || 'Bay';
+      const stateLabel = state === 'OCCUPIED' ? 'FULL' : state === 'VACANT' ? 'EMPTY' : state;
+      const spaceWidth = sp.polygon_normalized.map(p => p.x * viewport.width);
+      const available = Math.max(...spaceWidth) - Math.min(...spaceWidth);
+      const labelText = stateLabel
+        ? (available > 105 ? (sp.operator_label + ' ' + stateLabel) : available > 53 ? stateLabel : stateLabel === 'UNKNOWN' ? '?' : stateLabel[0])
+        : sp.operator_label || 'Bay';
+      if (state && available < 21) { ctx.restore(); return; }
       const textMetrics = ctx.measureText(labelText);
       const padding = 6;
       const boxW = textMetrics.width + padding * 2;
       const boxH = 18;
 
-      ctx.fillStyle = hasError ? '#EF4444' : isSelected ? '#06B6D4' : '#0B0F12';
-      ctx.strokeStyle = hasError ? '#FFFFFF' : isSelected ? '#FFFFFF' : statusStyle.stroke;
+      ctx.fillStyle = state ? '#0B0F12' : hasError ? '#EF4444' : isSelected ? '#06B6D4' : '#0B0F12';
+      ctx.strokeStyle = style.stroke;
       ctx.lineWidth = 1;
       ctx.fillRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH);
       ctx.strokeRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH);
 
-      ctx.fillStyle = hasError || isSelected ? '#0B0F12' : '#E2E8F0';
+      ctx.fillStyle = !state && (hasError || isSelected) ? '#0B0F12' : '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(labelText, cx, cy);
@@ -332,6 +341,7 @@ export function ParkingCanvas({
     viewport,
     status,
     parkingSpaces,
+    occupancy,
     approachZones,
     selectedSpaceId,
     drawingMode,

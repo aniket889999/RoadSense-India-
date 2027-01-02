@@ -330,8 +330,8 @@ def measure_visual_overlay_regions(
     """
     Performs quantitative visual measurements comparing annotated frame regions against source unannotated regions.
     Validates four states:
-    - OCCUPIED: dominant Red overlay, R > B + margin, delta > min_delta
-    - VACANT: dominant Green overlay, G > B + margin, delta > min_delta
+    - OCCUPIED: dominant Green overlay, G > B + margin, delta > min_delta
+    - VACANT: dominant Red overlay, R > B + margin, delta > min_delta
     - OCCLUDED: dominant Amber overlay, R > B and G > B, delta > min_delta
     - UNKNOWN: balanced Grey overlay, delta > min_delta
     Validates polygon outline borders and computes exact color measurements.
@@ -371,23 +371,14 @@ def measure_visual_overlay_regions(
         bay_passed = True
         reason = ""
 
-        if state == "OCCUPIED":
-            # Red dominance: R > B and R increased relative to source
-            if not (rend_mean[2] > rend_mean[0] + margin):
+        if state in ("OCCUPIED", "VACANT"):
+            channel = 1 if state == "OCCUPIED" else 2
+            if rend_mean[channel] <= max(rend_mean[0], rend_mean[3-channel]) + margin:
                 bay_passed = False
-                reason = f"OCCUPIED Red dominance failed: R={rend_mean[2]:.1f}, B={rend_mean[0]:.1f}, margin={margin}"
-            if not (color_delta >= min_delta):
+                reason = f"{state} expected {'green' if channel == 1 else 'red'} dominance"
+            elif color_delta < min_delta:
                 bay_passed = False
-                reason = f"OCCUPIED color delta too small ({color_delta:.2f} < {min_delta})"
-
-        elif state == "VACANT":
-            # Green dominance: G > B and G increased relative to source
-            if not (rend_mean[1] > rend_mean[0] + margin):
-                bay_passed = False
-                reason = f"VACANT Green dominance failed: G={rend_mean[1]:.1f}, B={rend_mean[0]:.1f}, margin={margin}"
-            if not (color_delta >= min_delta):
-                bay_passed = False
-                reason = f"VACANT color delta too small ({color_delta:.2f} < {min_delta})"
+                reason = f"{state} color delta too small ({color_delta:.2f} < {min_delta})"
 
         elif state == "OCCLUDED":
             # Amber dominance: R > B and G > B

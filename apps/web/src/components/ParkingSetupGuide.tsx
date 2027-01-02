@@ -164,7 +164,7 @@ export function ParkingSetupGuide({
     ? [
         { label: 'Bays', value: capacity.total_bays },
         { label: 'Clip estimate', value: capacity.usable_available_count, tone: 'text-emerald-700' },
-        { label: 'Occupied', value: capacity.occupied_count, tone: 'text-rose-700' },
+        { label: 'Occupied', value: capacity.occupied_count, tone: 'text-green-700' },
         { label: 'Vacant, awaiting inspection', value: capacity.vacant_unassessed_count, tone: 'text-sky-700' },
         { label: 'Hazard / approach blocked', value: capacity.hazard_blocked_count + capacity.approach_blocked_count, tone: 'text-amber-700' },
         { label: 'Unknown / occluded', value: capacity.unknown_count + capacity.occluded_count + capacity.inference_blocked_count },
@@ -172,8 +172,8 @@ export function ParkingSetupGuide({
     : latestDone && latestDone.total_bays > 0
     ? [
         { label: 'Bays', value: latestDone.total_bays },
-        { label: 'Vacant (last run)', value: latestDone.final_vacant_count, tone: 'text-emerald-700' },
-        { label: 'Occupied (last run)', value: latestDone.final_occupied_count, tone: 'text-rose-700' },
+        { label: 'Vacant (last run)', value: latestDone.final_vacant_count, tone: 'text-red-700' },
+        { label: 'Occupied (last run)', value: latestDone.final_occupied_count, tone: 'text-green-700' },
         { label: 'Unknown / occluded', value: latestDone.final_unknown_count + latestDone.final_occluded_count },
       ]
     : null;

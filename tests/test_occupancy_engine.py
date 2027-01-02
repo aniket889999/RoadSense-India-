@@ -43,7 +43,7 @@ def test_config_strict_loader_and_sha256(base_config):
     assert base_config.detector.allowed_classes == [2, 3, 5, 7]
     assert base_config.scoring.min_bay_coverage_ratio > 0.0
     assert base_config.temporal.min_frames_occupied >= 1
-    assert base_config.rendering.vacant_color_bgr == [0, 255, 0]
+    assert base_config.rendering.vacant_color_bgr == [0, 0, 255]
 
 
 def test_config_loader_rejects_invalid_values():
@@ -423,11 +423,11 @@ def test_annotator_independent_alpha_rendering(base_config):
         timestamp_sec=0.0,
     )
 
-    # Check center pixel (250, 250): should be blended with green (0, 255, 0)
+    # Check center pixel (250, 250): should be blended with red (0, 0, 255)
     # Original is (100, 100, 100), vacant alpha = 0.25 (or 0.35)
     center_bgr = rendered_vacant[250, 250]
-    assert center_bgr[1] > 130  # Green increased
-    assert center_bgr[0] < 100 and center_bgr[2] < 100  # Blue & Red reduced
+    assert center_bgr[2] > 130  # Red increased
+    assert center_bgr[0] < 100 and center_bgr[1] < 100  # Blue & Green reduced
 
 
 def test_temporal_bay_tracker_all_five_state_transitions(base_config):

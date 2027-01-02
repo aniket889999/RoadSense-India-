@@ -70,6 +70,7 @@ import {
 } from 'lucide-react';
 
 interface ParkingOccupancyPanelProps {
+  onClipChange?: (job: ParkingOccupancyJob | null) => void;
   cameraId: string | null;
   cameraName?: string;
   activeLayoutId?: string | null;
@@ -78,6 +79,7 @@ interface ParkingOccupancyPanelProps {
 }
 
 export function ParkingOccupancyPanel({
+  onClipChange,
   cameraId,
   cameraName,
   activeLayoutId,
@@ -87,6 +89,13 @@ export function ParkingOccupancyPanel({
   const [gate, setGate] = useState<CameraOperationalGate | null>(null);
   const [jobs, setJobs] = useState<ParkingOccupancyJob[]>([]);
   const [selectedJob, setSelectedJob] = useState<ParkingOccupancyJob | null>(null);
+  useEffect(() => {
+    onClipChange?.(selectedJob);
+    return () => onClipChange?.(null);
+  }, [selectedJob, onClipChange]);
+  const originalPalette = selectedJob?.occupancy_config_sha256 ===
+    'f4b37da592bb5897207771c27cfa88bed576fee895764c6435f6d85ea0df7214';
+
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -344,9 +353,9 @@ export function ParkingOccupancyPanel({
   const getCapacityBadgeStyle = (state?: CapacityState | string) => {
     switch (state) {
       case 'USABLE_AVAILABLE':
-        return 'bg-emerald-500/20 text-emerald-600 border border-emerald-200';
+        return 'bg-sky-500/20 text-sky-600 border border-sky-200';
       case 'OCCUPIED':
-        return 'bg-rose-500/20 text-rose-600 border border-rose-200';
+        return 'bg-green-500/20 text-green-700 border border-green-200';
       case 'HAZARD_BLOCKED':
         return 'bg-fuchsia-500/20 text-fuchsia-600 border border-fuchsia-200';
       case 'APPROACH_BLOCKED':
@@ -620,15 +629,15 @@ export function ParkingOccupancyPanel({
               {capacitySnapshot?.usable_available_count ?? 0}
             </span>
           </div>
-          <div className="p-2 rounded-lg bg-cyan-50 border border-cyan-200">
-            <span className="text-[10px] text-cyan-600 uppercase block font-bold">Physical Vacant</span>
-            <span className="text-lg font-bold text-cyan-700">
+          <div className="p-2 rounded-lg bg-red-50 border border-red-200">
+            <span className="text-[10px] text-red-600 uppercase block font-bold">Physical Vacant</span>
+            <span className="text-lg font-bold text-red-700">
               {capacitySnapshot?.physical_vacant_count ?? selectedJob?.final_vacant_count ?? 0}
             </span>
           </div>
-          <div className="p-2 rounded-lg bg-rose-50 border border-rose-200">
-            <span className="text-[10px] text-rose-600 uppercase block font-bold">Occupied</span>
-            <span className="text-lg font-bold text-rose-700">
+          <div className="p-2 rounded-lg bg-green-50 border border-green-200">
+            <span className="text-[10px] text-green-600 uppercase block font-bold">Occupied</span>
+            <span className="text-lg font-bold text-green-700">
               {capacitySnapshot?.occupied_count ?? selectedJob?.final_occupied_count ?? 0}
             </span>
           </div>
@@ -664,13 +673,13 @@ export function ParkingOccupancyPanel({
             Safe Usable Capacity Policy Color Language:
           </span>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 text-center">
-            <div className="p-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center space-x-1 justify-center">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-              <span>GREEN = USABLE</span>
+            <div className="p-1 rounded bg-sky-50 border border-sky-200 text-sky-700 flex items-center space-x-1 justify-center">
+              <span className="w-2 h-2 rounded-full bg-sky-500 inline-block" />
+              <span>BLUE = USABLE</span>
             </div>
-            <div className="p-1 rounded bg-rose-50 border border-rose-200 text-rose-700 flex items-center space-x-1 justify-center">
-              <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
-              <span>RED = OCCUPIED</span>
+            <div className="p-1 rounded bg-green-50 border border-green-200 text-green-700 flex items-center space-x-1 justify-center">
+              <span className="w-2 h-2 rounded-full bg-green-500 inline-block" />
+              <span>GREEN = FULL</span>
             </div>
             <div className="p-1 rounded bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-700 flex items-center space-x-1 justify-center">
               <span className="w-2 h-2 rounded-full bg-fuchsia-500 inline-block" />
@@ -937,16 +946,16 @@ export function ParkingOccupancyPanel({
               {/* Synchronized Visual Legend */}
               <div className="p-2.5 rounded-lg bg-command-surface border border-command-border space-y-1.5 font-mono text-[10px]">
                 <span className="text-command-text font-bold uppercase tracking-wider block">
-                  Synchronized Visual Overlay Legend:
+                  Video colors {originalPalette && '(older export)'}
                 </span>
                 <div className="grid grid-cols-4 gap-1.5">
                   <div className="p-1 rounded bg-rose-50 border border-rose-200 text-rose-700 flex items-center space-x-1 justify-center">
                     <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
-                    <span>RED = OCCUPIED</span>
+                    <span>{originalPalette ? 'RED = FULL' : 'RED = EMPTY'}</span>
                   </div>
                   <div className="p-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center space-x-1 justify-center">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                    <span>GREEN = VACANT</span>
+                    <span>{originalPalette ? 'GREEN = EMPTY' : 'GREEN = FULL'}</span>
                   </div>
                   <div className="p-1 rounded bg-amber-50 border border-amber-200 text-amber-700 flex items-center space-x-1 justify-center">
                     <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
@@ -965,15 +974,15 @@ export function ParkingOccupancyPanel({
                   <span className="text-[10px] text-command-muted uppercase block">Total Bays</span>
                   <span className="text-base font-bold text-command-text">{selectedJob.total_bays}</span>
                 </div>
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200">
-                  <span className="text-[10px] text-rose-600 uppercase block">Occupied</span>
-                  <span className="text-base font-bold text-rose-700">
+                <div className="p-2.5 rounded-lg bg-green-50 border border-green-200">
+                  <span className="text-[10px] text-green-600 uppercase block">Full</span>
+                  <span className="text-base font-bold text-green-700">
                     {selectedJob.final_occupied_count}
                   </span>
                 </div>
-                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
-                  <span className="text-[10px] text-emerald-600 uppercase block">Vacant</span>
-                  <span className="text-base font-bold text-emerald-700">
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200">
+                  <span className="text-[10px] text-red-600 uppercase block">Empty</span>
+                  <span className="text-base font-bold text-red-700">
                     {selectedJob.final_vacant_count}
                   </span>
                 </div>
@@ -1137,7 +1146,8 @@ export function ParkingOccupancyPanel({
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
                                     item.final_state === 'OCCUPIED'
-                                      ? 'bg-rose-500/20 text-rose-600 border border-rose-200'
+                                      ? 'bg-green-500/20 text-green-600 border border-green-200'
+                                      : item.final_state === 'VACANT' ? 'bg-red-50 text-red-700 border border-red-200'
                                       : 'bg-slate-100 text-slate-500 border border-slate-200'
                                   }`}
                                 >
@@ -1221,9 +1231,9 @@ export function ParkingOccupancyPanel({
                         <strong
                           className={
                             inspectedBay.final_state === 'OCCUPIED'
-                              ? 'text-rose-600'
+                              ? 'text-green-600'
                               : inspectedBay.final_state === 'VACANT'
-                              ? 'text-emerald-600'
+                              ? 'text-red-600'
                               : 'text-slate-500'
                           }
                         >

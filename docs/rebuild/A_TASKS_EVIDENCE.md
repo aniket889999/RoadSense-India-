@@ -43,6 +43,16 @@ two-line 116/284 to 149/284 (gained 52, lost 19, p=0.0001). Cleaned: 33 to 39 (p
 Single-line: validation raw 14 to 14, cleaned 20 to 19; train 36 to 38. This is agreement with those
 labels on crops, not full-pipeline or passenger-car accuracy, and the split stays off by default.
 
+**Correction to the two-line result: much of the gain is the "IND" strip.** On validation two-line plates
+(63), the whole-crop read contains "IND" on 12. Removing it from that read gives 31 exact (24 before); the
+split gives 34. So about 7 of the 10 net extra reads need no splitting, and 4 of the 13 gains are exactly
+the "IND" removal. Test a cleanup candidate for "IND" on train before keeping the split.
+
+**Split under synthetic tilt and blur** (30 undegraded two-line plates per case, cleaned exact, whole-crop
+then split): clean 0/26, tilt 3° 0/30, 6° 0/28, 10° 0/29, blur sigma 3 28/30, sigma 6 15/30. The zeros are
+again "IND", read on all sharp plates and lost when blurred. The gap was found on every one, reads stayed
+review-only, and none was empty. Synthetic only; real perspective skew is untested.
+
 ANPR tests on the A3/A5 branch: 238 passed in the application `.venv`.
 
 **Do not push `2d08410`** (`claude/a1-ci-fixes`, local) or its copies on `claude/a1-green-ci`: it is the first

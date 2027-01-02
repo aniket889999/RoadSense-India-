@@ -19,6 +19,7 @@ from services.api.app.core.logging import logger
 from services.api.app.db.session import async_session_factory
 from services.api.app.models.entities import Artifact, DriveSession, RawDetection, RoadEvent
 from services.api.app.schemas.session import SessionProcessRequest, SessionProgressEvent
+from services.api.app.services import gps_track as gt
 from services.api.app.services.event_fusion import DetectionCandidate, cluster_detections_into_road_events
 from services.api.app.services.live_manager import ws_manager
 from services.api.app.services.model_loader import get_verified_model
@@ -198,6 +199,14 @@ async def process_video_session(session_id: str, request: SessionProcessRequest)
                     if result.rowcount != 1:
                         await db.rollback()
                         return
+                    # Read the track only now, holding the write lock, so one uploaded during processing counts.
+                    track = gt.points_from_json(await db.scalar(
+                        select(DriveSession.route_telemetry).where(DriveSession.id == sid)))
+                    for road_event in events:
+                        position = gt.locate(track, gt.event_time(road_event.first_seen_seconds,
+                                                                  road_event.last_seen_seconds))
+                        if position:
+                            road_event.latitude, road_event.longitude = position
                     db.add_all(events)
                     await db.flush()
                     db.add_all(RawDetection(**row, session_id=sid, road_event_id=membership[row["id"]])

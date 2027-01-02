@@ -34,9 +34,11 @@ def get_verified_model_info() -> Tuple[FrozenBaselineConfig, FrozenModelInfo]:
 
 def get_verified_model() -> Tuple[Any, FrozenModelInfo]:
     """Load the verified YOLO baseline once, fail closed if verification fails."""
-    global _cached_model, _cached_model_info
+    global _cached_model
+    # Verification takes the same lock. Let it finish before entering the
+    # one-time model construction section, including on a cold start.
+    _, model_info = get_verified_model_info()
     with _lock:
-        config, model_info = get_verified_model_info()
         if _cached_model is None:
             _cached_model = load_verified_yolo_model(
                 model_info.checkpoint_path,

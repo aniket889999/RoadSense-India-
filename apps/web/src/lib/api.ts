@@ -259,3 +259,16 @@ export async function fetchLocatedRoadEvents(): Promise<GeoFeatureCollection> {
 export function getSessionGeoJsonUrl(sessionId: string): string {
   return `${API_BASE}/api/v1/sessions/${sessionId}/geojson`;
 }
+
+export function getEvidenceUrl(sessionId: string, eventId: string) {
+  return `${API_BASE}/api/v1/sessions/${sessionId}/events/${eventId}/evidence`;
+}
+
+export async function reprocessDrive(sessionId: string, confidence: number): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/v1/sessions/${sessionId}/rerun`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({confidence_threshold: confidence}),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, 'Failed to start a new inspection.'));
+  return (await res.json()).session_id;
+}

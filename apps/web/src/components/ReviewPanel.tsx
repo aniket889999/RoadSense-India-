@@ -13,7 +13,7 @@ import {
   Crosshair,
 } from 'lucide-react';
 import { ReviewActionType, ReviewStatus, RoadEvent } from '../lib/types';
-import { getArtifactDownloadUrl, reviewRoadEvent } from '../lib/api';
+import { getArtifactDownloadUrl, getEvidenceUrl, reviewRoadEvent } from '../lib/api';
 
 interface ReviewPanelProps {
   sessionId: string;
@@ -34,6 +34,12 @@ export function ReviewPanel({
   const [reviewerNote, setReviewerNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [message, setMessage] = useState('');
+  React.useEffect(() => {
+    setReviewerNote(selectedEvent?.reviewer_note || '');
+    setMessage('');
+  }, [selectedEvent?.id, selectedEvent?.reviewer_note]);
+
   const filteredEvents = events.filter((ev) => {
     if (statusFilter === 'ALL') return true;
     return ev.review_status === statusFilter;
@@ -47,7 +53,7 @@ export function ReviewPanel({
       onEventUpdated(updated);
       setReviewerNote('');
     } catch (err) {
-      console.error('Failed to submit review action:', err);
+      setMessage('Could not save the review. Your note is still here.');
     } finally {
       setIsSubmitting(false);
     }
@@ -87,14 +93,14 @@ export function ReviewPanel({
   };
 
   return (
-    <div className="w-full lg:w-96 flex flex-col h-full rounded-xl glass-panel-elevated border border-command-border overflow-hidden">
+    <div className="w-full flex flex-col h-full rounded-xl glass-panel-elevated border border-command-border overflow-hidden">
       {/* Panel Header */}
       <div className="p-4 bg-command-surface border-b border-command-border space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <FileCheck className="w-4 h-4 text-radar-bright" />
             <h3 className="text-xs font-bold font-mono tracking-wider text-command-text uppercase">
-              Inspection Review Queue
+              Review queue
             </h3>
           </div>
           <span className="text-[11px] font-mono text-command-muted">
@@ -121,10 +127,10 @@ export function ReviewPanel({
       </div>
 
       {/* Events List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div className="flex-1 min-h-36 overflow-y-auto p-3 space-y-2">
         {filteredEvents.length === 0 ? (
           <div className="text-center py-12 text-xs font-mono text-command-muted">
-            No road events matching filter.
+            {events.length ? 'Nothing in this filter.' : 'No candidates for review.'}
           </div>
         ) : (
           filteredEvents.map((ev) => {
@@ -132,7 +138,7 @@ export function ReviewPanel({
             return (
               <div
                 key={ev.id}
-                onClick={() => onSelectEvent(ev)}
+                onClick={() => !isSubmitting && onSelectEvent(ev)}
                 className={`p-3 rounded-lg border cursor-pointer transition-all ${
                   isSelected
                     ? 'bg-command-elevated border-radar-bright shadow-radar'
@@ -182,6 +188,15 @@ export function ReviewPanel({
             </span>
           </div>
 
+          <div className="flex gap-3 items-center">
+            {selectedEvent.evidence_crop_path && <img alt="Candidate from the original frame"
+              src={getEvidenceUrl(sessionId, selectedEvent.id)} className="w-32 h-20 rounded-lg object-contain bg-command-elevated" />}
+            <p className="text-xs text-command-muted">
+              {selectedEvent.support_count === 1 ? 'Single observation' : selectedEvent.support_count + ' observations'}
+              {selectedEvent.track_id == null && ' · Untracked'}. Check the image before confirming.
+            </p>
+          </div>
+          {message && <p role="alert" className="text-xs text-accent-red">{message}</p>}
           <textarea
             value={reviewerNote}
             onChange={(e) => setReviewerNote(e.target.value)}
@@ -242,7 +257,7 @@ export function ReviewPanel({
           className="w-full py-2 px-3 rounded bg-command-border hover:bg-command-subtle text-command-text text-xs font-mono font-bold flex items-center justify-center space-x-2 transition-colors"
         >
           <Download className="w-4 h-4 text-radar-bright" />
-          <span>Export Field Dossier (.zip)</span>
+          <span>Download reviewed report (.zip)</span>
         </a>
       </div>
     </div>

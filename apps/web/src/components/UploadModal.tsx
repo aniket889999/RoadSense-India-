@@ -73,7 +73,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-100 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg rounded-xl glass-panel-elevated p-6 space-y-5 shadow-2xl border border-command-border">
+      <div className="w-full max-w-lg max-h-[94vh] overflow-y-auto rounded-xl glass-panel-elevated p-6 space-y-5 shadow-2xl border border-command-border">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-command-border pb-3">
           <div className="flex items-center space-x-2">
@@ -143,7 +143,16 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
           </div>
         )}
 
-        {/* Advanced tuning expandable */}
+        <div className="rounded-xl bg-command-elevated p-3 space-y-2 text-xs">
+          <div className="flex gap-2">
+            {[[0.25,'Standard'], [0.10,'Sensitive']].map(([score, label]) =>
+              <button type="button" key={label} onClick={() => setConfidenceThreshold(Number(score))}
+                className={`rounded-full px-3 py-2 font-medium ${score === confidenceThreshold ? 'bg-brand text-white' : 'bg-white text-command-muted'}`}>
+                {label} · {Number(score).toFixed(2)}
+              </button>)}
+          </div>
+          <p>Inspect up to {Math.min(30, maxFrames / samplingFps).toFixed(1)} seconds from the start. Sensitive mode can show more false positives.</p>
+        </div>
         <div className="border-t border-command-border pt-3">
           <button
             type="button"
@@ -215,7 +224,7 @@ export function UploadModal({ isOpen, onClose, onSessionCreated }: UploadModalPr
             disabled={!selectedFile || isUploading}
             className="px-5 py-2 rounded-md bg-radar-bright hover:bg-radar-green disabled:opacity-50 disabled:cursor-not-allowed text-command-bg font-bold text-xs transition-all shadow-radar"
           >
-            {isUploading ? 'Spooling & Launching...' : 'Start Drive Review'}
+            {isUploading ? 'Starting inspection…' : 'Start Drive Review'}
           </button>
         </div>
       </div>

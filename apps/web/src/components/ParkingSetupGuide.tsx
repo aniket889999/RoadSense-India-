@@ -163,7 +163,7 @@ export function ParkingSetupGuide({
   const kpis = capacity && capacity.total_bays > 0
     ? [
         { label: 'Bays', value: capacity.total_bays },
-        { label: 'Usable now', value: capacity.usable_available_count, tone: 'text-emerald-700' },
+        { label: 'Clip estimate', value: capacity.usable_available_count, tone: 'text-emerald-700' },
         { label: 'Occupied', value: capacity.occupied_count, tone: 'text-rose-700' },
         { label: 'Vacant, awaiting inspection', value: capacity.vacant_unassessed_count, tone: 'text-sky-700' },
         { label: 'Hazard / approach blocked', value: capacity.hazard_blocked_count + capacity.approach_blocked_count, tone: 'text-amber-700' },

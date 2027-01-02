@@ -1,6 +1,6 @@
 export type ReviewStatus = 'PENDING_REVIEW' | 'CONFIRMED' | 'REJECTED' | 'NEEDS_REVISIT' | 'SPLITED' | 'MERGED';
 
-export type ReviewActionType = 'CONFIRM' | 'REJECT' | 'NEEDS_REVISIT' | 'SPLIT' | 'MERGE';
+export type ReviewActionType = 'CONFIRM' | 'REJECT' | 'NEEDS_REVISIT';
 
 export interface ReviewAction {
   id: string;
@@ -79,7 +79,7 @@ export interface DriveSession {
   mode: 'upload' | 'live';
   source_filename: string;
   source_hash: string;
-  processing_state: 'queued' | 'validating' | 'sampling' | 'model_loading' | 'detecting' | 'tracking' | 'fusing_events' | 'encoding' | 'complete' | 'failed' | 'cancelled';
+  processing_state: 'reserved' | 'queued' | 'validating' | 'sampling' | 'model_loading' | 'detecting' | 'tracking' | 'fusing_events' | 'encoding' | 'complete' | 'failed' | 'cancelled';
   started_at: string;
   completed_at?: string | null;
   source_duration_seconds?: number | null;
@@ -97,6 +97,8 @@ export interface DriveSession {
     run_id: string;
     checkpoint_sha256: string;
     tracker_sha256?: string;
+    sample_times?: number[];
+    replay_fps?: number;
     git_sha: string;
     device: string;
     confidence_threshold: number;
@@ -127,6 +129,9 @@ export interface SystemHealth {
   model_run_id?: string | null;
   mps_available: boolean;
   cuda_available: boolean;
+  ffmpeg_available: boolean;
+  ffmpeg_version: string | null;
+  processing_device: string;
   active_jobs: number;
   disk_free_gb: number;
 }

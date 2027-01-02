@@ -1,104 +1,75 @@
 'use client';
 
-import React from 'react';
-import { Camera, AlertTriangle, Play, Square, Radio, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera } from 'lucide-react';
 import { useCamera } from '../hooks/useCamera';
 
 export function LiveCameraView() {
-  const { isActive, error, videoRef, startCamera, stopCamera } = useCamera();
+  const {videoRef, isActive, pending, startCamera, stopCamera, error} = useCamera();
+  const [detect, setDetect] = useState(false);
+  const [notice, setNotice] = useState('');
+  const canvas = useRef<HTMLCanvasElement>(null);
 
-  return (
-    <div className="flex flex-col h-full rounded-xl glass-panel-elevated border border-command-border overflow-hidden">
-      {/* Live Header */}
-      <div className="px-4 py-3 bg-command-surface border-b border-command-border flex items-center justify-between text-xs font-mono">
-        <div className="flex items-center space-x-2">
-          <Camera className="w-4 h-4 text-radar-bright" />
-          <span className="font-bold text-command-text uppercase tracking-wider">
-            Live Connected Dashcam / Camera Ingest
-          </span>
-        </div>
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-1.5">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isActive ? 'bg-radar-bright animate-ping' : 'bg-command-muted'
-              }`}
-            />
-            <span className="text-[11px] text-command-muted">
-              {isActive ? 'Local Stream Active' : 'Camera Disconnected'}
-            </span>
-          </div>
-          {isActive ? (
-            <button
-              onClick={stopCamera}
-              className="px-3 py-1 rounded bg-accent-red/10 hover:bg-accent-red text-accent-red hover:text-white text-[11px] font-bold border border-accent-red/30 flex items-center space-x-1 transition-colors"
-            >
-              <Square className="w-3 h-3" />
-              <span>Stop Camera</span>
-            </button>
-          ) : (
-            <button
-              onClick={startCamera}
-              className="px-3 py-1 rounded bg-radar-bright hover:bg-radar-green text-command-bg text-[11px] font-bold flex items-center space-x-1 transition-all shadow-radar"
-            >
-              <Play className="w-3 h-3" />
-              <span>Start Camera</span>
-            </button>
-          )}
-        </div>
-      </div>
+  useEffect(() => {
+    if (!isActive) setDetect(false);
+    if (!isActive || !detect) return;
+    const cancel = new AbortController();
+    const input = document.createElement('canvas');
+    let timer = 0;
+    async function inspect() {
+      const video = videoRef.current;
+      const output = canvas.current;
+      if (!output || !video || cancel.signal.aborted) return;
+      try {
+        input.width = Math.min(video.videoWidth, 1280);
+        input.height = Math.round(video.videoHeight * input.width / video.videoWidth);
+        input.getContext('2d')!.drawImage(video,0,0,input.width,input.height);
+        const jpeg = await new Promise<Blob | null>(resolve => input.toBlob(resolve,'image/jpeg',.85));
+        if (!jpeg || cancel.signal.aborted) return;
+        const res = await fetch('/api/v1/live/frame', {method:'POST', headers:{'Content-Type':'image/jpeg'}, body:jpeg, signal:cancel.signal});
+        if (!res.ok) throw new Error(res.status === 409 ? 'Detector busy. Retrying…' : 'Frame analysis unavailable. Retrying…');
+        const data = await res.json();
+        if (cancel.signal.aborted) return;
+        output.width = data.width; output.height = data.height;
+        const ctx = output.getContext('2d')!;
+        ctx.drawImage(input,0,0);
+        ctx.lineWidth = 3; ctx.strokeStyle = '#22e582';
+        for (const {box:[x1,y1,x2,y2]} of data.detections) {
+          ctx.beginPath(); ctx.arc((x1+x2)/2,(y1+y2)/2,Math.max(x2-x1,y2-y1)/2+4,0,Math.PI*2); ctx.stroke();
+        }
+        setNotice(data.detections.length + ' unverified suggestions on the last frame');
+      } catch (err) {
+        if (!cancel.signal.aborted) {
+          output.width = output.width;
+          setNotice(err instanceof Error ? err.message : 'Local model unavailable');
+        }
+      } finally { if (!cancel.signal.aborted) timer = window.setTimeout(inspect, 450); }
+    }
+    setNotice('Waiting for the first sample…');
+    inspect();
+    return () => { cancel.abort(); window.clearTimeout(timer); };
+  }, [isActive, detect, videoRef]);
 
-      {/* Main Viewport */}
-      <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden min-h-[400px]">
-        {isActive ? (
-          <>
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="w-full h-full object-contain max-h-[560px]"
-            />
-
-            {/* Radar scan line overlay */}
-            <div className="absolute inset-0 pointer-events-none overflow-hidden">
-              <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-radar-bright to-transparent opacity-60 animate-scan-line" />
-            </div>
-          </>
-        ) : (
-          <div className="text-center p-8 space-y-4 max-w-md">
-            <div className="w-14 h-14 rounded-full bg-command-elevated border border-command-border flex items-center justify-center mx-auto text-command-muted">
-              <Radio className="w-7 h-7" />
-            </div>
-            <h4 className="text-sm font-bold text-command-text">
-              Local Camera Stream Inactive
-            </h4>
-            <p className="text-xs font-mono text-command-muted">
-              Click &ldquo;Start Camera&rdquo; to connect your local USB dashcam or laptop camera. Direct loopback only; no video leaves this machine.
-            </p>
-          </div>
-        )}
-
-        {/* Continuous Safety Warning Banner */}
-        <div className="absolute top-3 left-3 bg-black/85 backdrop-blur-md px-3.5 py-2 rounded-lg border border-accent-amber/40 text-[11px] font-mono text-accent-amber flex items-center space-x-2 shadow-lg">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Experimental operator review — not a driver alert or ADAS warning</span>
-        </div>
-
-        {/* Inference Connection Status Pill */}
-        <div className="absolute bottom-3 right-3 bg-black/85 backdrop-blur-md px-3 py-1.5 rounded border border-command-border text-[10px] font-mono text-command-muted flex items-center space-x-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-accent-amber" />
-          <span>Server WebRTC Inference: Offline (Boundary Active)</span>
-        </div>
-      </div>
-
-      {/* Error display */}
-      {error && (
-        <div className="p-3 bg-accent-red/10 border-t border-accent-red/30 text-accent-red text-xs font-mono flex items-center space-x-2">
-          <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+  return <section className="glass-panel p-6 space-y-4">
+    <div className="flex items-center gap-3 flex-wrap">
+      <Camera className="text-brand" size={20}/><h1 className="text-lg font-semibold">Live camera</h1>
+      <button className="ml-auto rounded-full bg-brand px-4 py-2 text-white text-sm"
+        onClick={isActive || pending ? stopCamera : startCamera}>
+        {isActive ? 'Stop camera' : pending ? 'Cancel' : 'Start camera'}
+      </button>
+      {isActive && <button className="rounded-full border px-4 py-2 text-sm" onClick={() => setDetect(v => !v)}>
+        {detect ? 'Stop analysis' : 'Inspect frames locally'}
+      </button>}
     </div>
-  );
+    <p className="text-sm text-command-muted">Preview only until you start analysis. Sampled frames go to the local model. No recording or audio. Use while parked.</p>
+    <div className={detect ? 'grid md:grid-cols-2 gap-3' : ''}>
+      <div className="relative bg-slate-950 rounded-2xl overflow-hidden">
+        <video playsInline muted autoPlay ref={videoRef} className="aspect-video w-full object-contain max-h-[60vh]"/>
+        {!isActive && <div className="absolute inset-0 grid place-items-center text-slate-300">{pending ? 'Waiting for permission…' : 'Camera off'}</div>}
+      </div>
+      {detect && <canvas ref={canvas} className="rounded-2xl bg-slate-950 aspect-video w-full object-contain"/>}
+    </div>
+    {error && <p role="alert" className="text-accent-red">{error}</p>}
+    {detect && <p className="text-sm">{notice}. Suggestions can miss damage.</p>}
+  </section>;
 }

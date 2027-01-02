@@ -42,12 +42,12 @@ export function Header({ health, onOpenUpload, onOpenHealth, context = 'operatio
               <ShieldCheck className="w-4 h-4 text-radar-bright" />
               <span className="text-command-muted">Model</span>
               <span className="text-command-text">D40 Pothole YOLOv8n</span>
-              <span className="font-mono text-[11px] text-command-muted">{health?.model_hash_prefix || 'bdf07ad8'}…</span>
+              <span className="font-mono text-[11px] text-command-muted">{health?.model_hash_prefix ? health.model_hash_prefix + '…' : 'Unverified'}</span>
             </span>
             <span className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-command-elevated border border-command-border">
               <Cpu className="w-4 h-4 text-accent-cyan" />
               <span className="text-command-text">
-                {health?.mps_available ? 'Apple MPS' : health?.cuda_available ? 'CUDA GPU' : 'CPU'}
+                {!health ? 'Checking device' : health.mps_available ? 'MPS available' : health.cuda_available ? 'CUDA available' : 'CPU available'}
               </span>
             </span>
           </>

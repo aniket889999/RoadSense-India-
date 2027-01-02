@@ -41,13 +41,13 @@ export function SystemHealthModal({ isOpen, onClose, health }: SystemHealthModal
               <div>
                 <div className="font-bold text-command-text">Model Verification</div>
                 <div className="text-[11px] text-command-muted truncate max-w-[220px]">
-                  {health?.model_run_id || 'pothole_yolov8n_rdd2022_india_mps_baseline_v1'}
+                  {health?.model_run_id || 'Model details unavailable'}
                 </div>
               </div>
             </div>
             <div className="text-right">
               <span className="px-2 py-0.5 rounded bg-radar-dim/40 text-radar-bright border border-radar-green/30 font-bold">
-                {health?.model_verified ? 'SHA Pinned (Pass)' : 'Checking...'}
+                {health?.model_verified ? 'SHA Pinned (Pass)' : 'Unverified'}
               </span>
             </div>
           </div>
@@ -59,12 +59,12 @@ export function SystemHealthModal({ isOpen, onClose, health }: SystemHealthModal
               <div>
                 <div className="font-bold text-command-text">Media Intelligence Engine</div>
                 <div className="text-[11px] text-command-muted">
-                  FFmpeg 9.0.1 + OpenCV 5.0 + ByteTrack
+                  {health?.ffmpeg_version || 'FFmpeg version unavailable'}
                 </div>
               </div>
             </div>
             <span className="px-2 py-0.5 rounded bg-command-elevated text-accent-cyan border border-command-border font-bold">
-              Active
+              {health?.ffmpeg_available ? 'Installed' : 'Unavailable'}
             </span>
           </div>
 
@@ -75,7 +75,7 @@ export function SystemHealthModal({ isOpen, onClose, health }: SystemHealthModal
               <div>
                 <div className="font-bold text-command-text">Persistence Engine</div>
                 <div className="text-[11px] text-command-muted uppercase">
-                  {health?.database_type === 'postgresql' ? 'PostgreSQL 16 + PostGIS' : 'SQLite (Async Local)'}
+                  {health?.database_type === 'postgresql' ? 'PostgreSQL' : health ? 'SQLite (Async Local)' : 'Unavailable'}
                 </div>
               </div>
             </div>
@@ -89,18 +89,18 @@ export function SystemHealthModal({ isOpen, onClose, health }: SystemHealthModal
             <div className="flex items-center space-x-3">
               <Cpu className="w-5 h-5 text-accent-amber shrink-0" />
               <div>
-                <div className="font-bold text-command-text">Hardware Acceleration</div>
+                <div className="font-bold text-command-text">Road detector device</div>
                 <div className="text-[11px] text-command-muted">
                   {health?.mps_available
-                    ? 'Apple MPS (Metal Performance Shaders)'
+                    ? 'Apple MPS available'
                     : health?.cuda_available
                     ? 'NVIDIA CUDA GPU'
-                    : 'CPU Core Execution'}
+                    : 'No accelerator reported'}
                 </div>
               </div>
             </div>
             <span className="text-accent-amber font-bold">
-              {health?.mps_available || health?.cuda_available ? 'Hardware Accel' : 'Standard'}
+              {health?.processing_device?.toUpperCase() || 'Unknown'}
             </span>
           </div>
 

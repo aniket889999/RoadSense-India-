@@ -15,6 +15,7 @@ export function useSessionWebSocket(sessionId: string | null) {
       return;
     }
 
+    setProgress(null);
     // Next.js rewrites do not proxy WebSocket upgrades, so progress events connect to the API directly.
     const wsBase = process.env.NEXT_PUBLIC_WS_URL || 'ws://127.0.0.1:8000';
     const wsUrl = `${wsBase}/api/v1/sessions/${sessionId}/events`;
@@ -28,7 +29,7 @@ export function useSessionWebSocket(sessionId: string | null) {
     socket.onmessage = (event) => {
       try {
         const data: SessionProgressEvent = JSON.parse(event.data);
-        setProgress(data);
+        if (data.session_id === sessionId && wsRef.current === socket) setProgress(data);
       } catch (err) {
         console.error('Failed to parse WebSocket progress event:', err);
       }
@@ -43,6 +44,7 @@ export function useSessionWebSocket(sessionId: string | null) {
     };
 
     return () => {
+      wsRef.current = null;
       socket.close();
     };
   }, [sessionId]);

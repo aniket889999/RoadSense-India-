@@ -18,6 +18,7 @@ export function SessionsList({
   onSelectSession,
   onSessionDeleted,
 }: SessionsListProps) {
+  const [error, setError] = React.useState('');
   const handleDelete = async (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (confirm('Delete this drive session and associated media artifacts?')) {
@@ -27,7 +28,7 @@ export function SessionsList({
           onSessionDeleted(sessionId);
         }
       } catch (err) {
-        console.error('Delete session error:', err);
+        setError(err instanceof Error ? err.message : 'Unable to delete session.');
       }
     }
   };
@@ -37,7 +38,7 @@ export function SessionsList({
     try {
       await cancelSession(sessionId);
     } catch (err) {
-      console.error('Cancel session error:', err);
+      setError(err instanceof Error ? err.message : 'Unable to cancel session.');
     }
   };
 
@@ -48,7 +49,7 @@ export function SessionsList({
         <div className="flex items-center space-x-2">
           <Film className="w-4 h-4 text-radar-bright" />
           <span className="font-bold text-command-text uppercase tracking-wider">
-            Recorded Drive Sessions Ledger
+            Drive sessions
           </span>
         </div>
         <span className="text-[11px] text-command-muted">
@@ -56,7 +57,7 @@ export function SessionsList({
         </span>
       </div>
 
-      {/* Sessions Table / List */}
+      {error && <p role="alert" className="text-accent-red text-sm p-3">{error}</p>}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {sessions.length === 0 ? (
           <div className="text-center py-16 text-xs font-mono text-command-muted">
@@ -139,7 +140,7 @@ export function SessionsList({
                         title="Download Field Dossier (.zip)"
                       >
                         <Download className="w-3.5 h-3.5 text-radar-bright" />
-                        <span className="hidden sm:inline">Dossier</span>
+                        <span className="hidden sm:inline">Report</span>
                       </a>
                     )}
                     <button
@@ -156,6 +157,7 @@ export function SessionsList({
                     <button
                       onClick={(e) => handleDelete(sess.id, e)}
                       className="p-1.5 rounded text-command-muted hover:text-accent-red hover:bg-accent-red/10 transition-colors"
+                      disabled={isRunning}
                       title="Delete Session"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -179,7 +181,7 @@ export function SessionsList({
                       </span>
                     </div>
                     <div>
-                      <span className="text-command-muted">Pothole Detections:</span>{' '}
+                      <span className="text-command-muted">Observations</span>{' '}
                       <span className="text-radar-bright font-bold">
                         {sess.total_detections_count || 0}
                       </span>

@@ -47,6 +47,7 @@ class TrackObservation:
     class_id: int = 0
     model_sha256: str = ""
     processing_status: str = "active"
+    detection_index: int = -1
 
 
 @dataclass
@@ -146,14 +147,12 @@ class ByteTrackAdapter:
         if not detections:
             empty_tensor = torch.empty((0, 6), dtype=torch.float32)
             boxes = Boxes(empty_tensor, orig_shape=frame_shape)
-            try:
-                self._tracker.update(boxes)
-            except Exception:
-                pass
+            self._tracker.update(boxes.cpu().numpy())
             return []
 
         rows = []
-        for d in detections:
+        indices = []
+        for index, d in enumerate(detections):
             x1 = float(d.get("x_min", d.get("x1", 0.0)))
             y1 = float(d.get("y_min", d.get("y1", 0.0)))
             x2 = float(d.get("x_max", d.get("x2", 0.0)))
@@ -161,6 +160,7 @@ class ByteTrackAdapter:
             conf = float(d.get("confidence", d.get("score", 0.0)))
             cls_id = float(d.get("class_id", 0.0))
             if x2 > x1 and y2 > y1 and 0.0 <= conf <= 1.0:
+                indices.append(index)
                 rows.append([x1, y1, x2, y2, conf, cls_id])
 
         if not rows:
@@ -169,10 +169,8 @@ class ByteTrackAdapter:
         dets_tensor = torch.tensor(rows, dtype=torch.float32)
         boxes = Boxes(dets_tensor, orig_shape=frame_shape)
 
-        try:
-            online_targets = self._tracker.update(boxes)
-        except Exception:
-            return []
+        online_targets = self._tracker.update(boxes.cpu().numpy())
+        claimed = set()
 
         current_observations: List[TrackObservation] = []
 
@@ -183,9 +181,18 @@ class ByteTrackAdapter:
                 conf = float(target[5])
                 cls_id = int(target[6]) if len(target) > 6 else 0
             else:
-                continue
+                raise RuntimeError("Invalid ByteTrack observation")
+            # Ultralytics returns the source index after class ID. Confidence
+            # and predicted coordinates are not unique detection identifiers.
+            if len(target) < 8 or not float(target[7]).is_integer():
+                raise RuntimeError("Missing ByteTrack source index")
+            index = int(target[7])
+            if not 0 <= index < len(indices) or index in claimed:
+                raise RuntimeError("Invalid or duplicate ByteTrack source index")
+            claimed.add(index)
 
             obs = TrackObservation(
+                detection_index=indices[index],
                 session_id=session_id,
                 track_id=track_id,
                 frame_number=frame_number,

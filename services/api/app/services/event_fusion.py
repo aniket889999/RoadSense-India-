@@ -178,6 +178,8 @@ def cluster_detections_into_road_events(
                 last_det = cluster[-1]
                 time_gap = det.timestamp_seconds - last_det.timestamp_seconds
 
+                if det.frame_index == last_det.frame_index:
+                    continue
                 if time_gap <= max_time_gap_seconds:
                     last_box = (last_det.x_min, last_det.y_min, last_det.x_max, last_det.y_max)
                     iou = _compute_iou(box, last_box)
@@ -186,8 +188,6 @@ def cluster_detections_into_road_events(
                     if iou >= min_iou or dist <= max_centroid_distance_px:
                         matched_cluster = cluster
                         break
-                else:
-                    break
 
             if matched_cluster is not None:
                 matched_cluster.append(det)

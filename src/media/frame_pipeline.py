@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Generator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Generator, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
@@ -66,28 +66,31 @@ def stream_video_frames(
 
     try:
         source_fps = metadata.avg_fps if metadata.avg_fps > 0 else 30.0
-        step = max(1, int(round(source_fps / options.target_fps)))
-        start_frame = int(math.floor(options.start_seconds * source_fps))
-        max_source_frame = int(math.ceil((options.start_seconds + options.max_duration_seconds) * source_fps))
+        rate = min(source_fps, options.target_fps)
+        start_frame = math.floor(options.start_seconds * source_fps)
+        stop = math.ceil((options.start_seconds + options.max_duration_seconds) * source_fps)
         if metadata.frame_count:
-            max_source_frame = min(max_source_frame, metadata.frame_count)
-
-        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
-        current_frame = start_frame
-        yielded_count = 0
-
-        while current_frame < max_source_frame and yielded_count < options.max_frames:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, current_frame)
-            ret, frame = cap.read()
-            if not ret or frame is None:
+            stop = min(stop, metadata.frame_count)
+        # Apply rotation once, including on OpenCV builds which auto-rotate.
+        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
+            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
+        if start_frame and not cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame):
+            raise RuntimeError("Video cannot seek to the selected window")
+        sample = 0
+        target = start_frame
+        for index in range(start_frame, stop):
+            if sample >= options.max_frames or target >= stop:
                 break
-
-            oriented = rotate_frame(frame, metadata.rotation_degrees)
-            timestamp = current_frame / source_fps
-
-            yield (current_frame, timestamp, oriented)
-            yielded_count += 1
-            current_frame += step
+            if not cap.grab():
+                raise RuntimeError(f"Decoder stopped before expected frame {target}")
+            if index != target:
+                continue
+            ok, frame = cap.retrieve()
+            if not ok or frame is None:
+                raise RuntimeError(f"Cannot decode source frame {index}")
+            yield index, index / source_fps, rotate_frame(frame, metadata.rotation_degrees)
+            sample += 1
+            target = start_frame + round(sample * source_fps / rate)
     finally:
         cap.release()
 
@@ -141,7 +144,7 @@ def render_detection_overlays(
 
         # Label Pill
         track_tag = f"Track #{track_id} | " if track_id is not None else ""
-        label = f"Pothole candidate | {track_tag}{conf * 100:.0f}%"
+        label = f"Pothole candidate | {track_tag}score {conf:.2f}"
 
         font = cv2.FONT_HERSHEY_SIMPLEX
         font_scale = 0.45
@@ -173,8 +176,8 @@ def render_detection_overlays(
     cv2.rectangle(canvas, (0, 0), (width, hud_h), (11, 15, 20), -1)
     cv2.line(canvas, (0, hud_h), (width, hud_h), (31, 46, 64), 1)
 
-    title = "ROADSENSE INDIA · MEDIA INTELLIGENCE"
-    subtitle = "AI SUGGESTION — NOT HUMAN VERIFIED"
+    title = "ROADSENSE INDIA  /  ROAD INSPECTION"
+    subtitle = "AI SUGGESTION - HUMAN REVIEW REQUIRED"
     time_info = f"Frame {frame_index} | {timestamp_seconds:.2f}s | {len(valid_dets)} target(s)"
 
     cv2.putText(canvas, title, (10, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 0), 1, cv2.LINE_AA)

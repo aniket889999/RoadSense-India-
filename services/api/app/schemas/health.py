@@ -39,7 +39,8 @@ class SystemHealthResponse(BaseModel):
     model_run_id: Optional[str] = None
     mps_available: bool
     cuda_available: bool
-    ffmpeg_available: bool = True
+    processing_device: str = "unknown"
+    ffmpeg_available: bool = False
     ffmpeg_version: Optional[str] = None
     active_jobs: int = 0
     disk_free_gb: float

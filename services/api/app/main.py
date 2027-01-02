@@ -70,7 +70,7 @@ async def reconcile_startup_parking_jobs(db_session: Any = None) -> None:
                     logger.warning(f"Failed to clean abandoned job staging directory {item}: {e}")
 
     # 2. Reconcile non-terminal jobs in DB
-    NON_TERMINAL_STATES = ("QUEUED", "VALIDATING", "DETECTING", "CLASSIFYING_OCCUPANCY", "ENCODING", "PUBLISHING", "RUNNING")
+    NON_TERMINAL_STATES = ("QUEUED", "PENDING", "VALIDATING", "DETECTING", "TRACKING", "RENDERING", "CLASSIFYING_OCCUPANCY", "ENCODING", "PUBLISHING", "RUNNING")
 
     async def _reconcile_in_session(db):
         res = await db.execute(select(ParkingOccupancyJob).where(ParkingOccupancyJob.status.in_(NON_TERMINAL_STATES)))
@@ -104,6 +104,13 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
     logger.info("Database initialized successfully.")
 
+    from sqlalchemy import update
+    from services.api.app.models.entities import DriveSession, utc_now
+    from services.api.app.services.video_processor import ACTIVE
+    async with engine.begin() as conn:
+        await conn.execute(update(DriveSession).where(DriveSession.processing_state.in_(ACTIVE)).values(
+            processing_state="failed", completed_at=utc_now(),
+            error_message="Processing was interrupted by a restart. Start a new run."))
     # Reconcile interrupted jobs and clean abandoned upload staging
     await reconcile_startup_parking_jobs()
 

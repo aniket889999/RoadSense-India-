@@ -26,7 +26,7 @@ class RawDetectionResponse(BaseModel):
 
 
 class RoadEventReviewRequest(BaseModel):
-    action: str = Field(..., pattern="^(CONFIRM|REJECT|NEEDS_REVISIT|SPLIT|MERGE)$")
+    action: str = Field(..., pattern="^(CONFIRM|REJECT|NEEDS_REVISIT)$")
     reviewer_note: Optional[str] = Field(None, max_length=1000)
 
 

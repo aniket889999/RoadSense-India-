@@ -57,3 +57,4 @@ class SessionDeleteRequest(BaseModel):
     delete_source_media: bool = True
     delete_artifacts: bool = True
     delete_database_record: bool = True
+    confirm_reviewed_deletion: bool = False

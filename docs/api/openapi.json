@@ -219,7 +219,6 @@
           "Drive Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a drive session and optionally purge disk artifacts with configurable retention.",
         "operationId": "delete_session_api_v1_sessions__session_id__delete",
         "parameters": [
           {
@@ -240,7 +239,8 @@
                 "default": {
                   "delete_source_media": true,
                   "delete_artifacts": true,
-                  "delete_database_record": true
+                  "delete_database_record": true,
+                  "confirm_reviewed_deletion": false
                 }
               }
             }
@@ -319,13 +319,64 @@
         }
       }
     },
+    "/api/v1/sessions/{session_id}/rerun": {
+      "post": {
+        "tags": [
+          "Drive Sessions"
+        ],
+        "summary": "Rerun Session",
+        "description": "Reinspect an immutable source as a new run. Earlier reports stay accessible.",
+        "operationId": "rerun_session_api_v1_sessions__session_id__rerun_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionProcessRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/{session_id}/cancel": {
       "post": {
         "tags": [
           "Drive Sessions"
         ],
         "summary": "Cancel Processing",
-        "description": "Request graceful cancellation of a running video processing pipeline.",
+        "description": "Persist cancellation before acknowledging it, including before worker startup.",
         "operationId": "cancel_processing_api_v1_sessions__session_id__cancel_post",
         "parameters": [
           {
@@ -501,6 +552,55 @@
         }
       }
     },
+    "/api/v1/sessions/{session_id}/events/{event_id}/evidence": {
+      "get": {
+        "tags": [
+          "Drive Sessions"
+        ],
+        "summary": "Event Crop",
+        "operationId": "event_crop_api_v1_sessions__session_id__events__event_id__evidence_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/{session_id}/artifacts/{artifact_type}/download": {
       "get": {
         "tags": [
@@ -557,7 +657,7 @@
           "Road Events & Review"
         ],
         "summary": "Review Road Event",
-        "description": "Apply an inspector review decision (CONFIRM, REJECT, NEEDS_REVISIT, SPLIT, MERGE).",
+        "description": "Apply an inspector review decision (CONFIRM, REJECT, NEEDS_REVISIT).",
         "operationId": "review_road_event_api_v1_road_events__event_id__review_patch",
         "parameters": [
           {
@@ -630,6 +730,50 @@
                 "schema": {
                   "$ref": "#/components/schemas/LiveOfferResponse"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live/frame": {
+      "post": {
+        "tags": [
+          "Live Camera / WebRTC"
+        ],
+        "summary": "Inspect Camera Frame",
+        "description": "Process one opt-in JPEG in memory. No recording, event log or audio.",
+        "operationId": "inspect_camera_frame_api_v1_live_frame_post",
+        "parameters": [
+          {
+            "name": "threshold",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "maximum": 0.95,
+              "minimum": 0.1,
+              "default": 0.25,
+              "title": "Threshold"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -6101,7 +6245,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "pattern": "^(CONFIRM|REJECT|NEEDS_REVISIT|SPLIT|MERGE)$",
+            "pattern": "^(CONFIRM|REJECT|NEEDS_REVISIT)$",
             "title": "Action"
           },
           "reviewer_note": {
@@ -6240,6 +6384,11 @@
             "type": "boolean",
             "title": "Delete Database Record",
             "default": true
+          },
+          "confirm_reviewed_deletion": {
+            "type": "boolean",
+            "title": "Confirm Reviewed Deletion",
+            "default": false
           }
         },
         "type": "object",
@@ -6954,10 +7103,15 @@
             "type": "boolean",
             "title": "Cuda Available"
           },
+          "processing_device": {
+            "type": "string",
+            "title": "Processing Device",
+            "default": "unknown"
+          },
           "ffmpeg_available": {
             "type": "boolean",
             "title": "Ffmpeg Available",
-            "default": true
+            "default": false
           },
           "ffmpeg_version": {
             "anyOf": [

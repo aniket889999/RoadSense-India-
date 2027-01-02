@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
+import json
+import tempfile
+import zipfile
+from datetime import datetime, timezone
 import shutil
 from pathlib import Path
 from typing import Any, List, Optional
@@ -20,7 +23,8 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse
-from sqlalchemy import desc, select
+from starlette.background import BackgroundTask
+from sqlalchemy import delete, desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -50,7 +54,7 @@ from services.api.app.schemas.session import (
 )
 from services.api.app.services.live_manager import ws_manager
 from services.api.app.services.video_processor import (
-    cancel_session_processing,
+    ACTIVE, file_digest, notify, transition,
     process_video_session,
 )
 
@@ -65,46 +69,37 @@ async def upload_session(
     """Upload a local dashcam recording without cloud transmission."""
     safe_name = sanitize_filename(file.filename or "video.mp4")
 
-    # Read uploaded content with size bounds check (max 500 MB)
-    content = await file.read()
-    if not content:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty."
-        )
-
-    if len(content) > 500 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Uploaded file exceeds the maximum permitted size (500 MB)."
-        )
-
-    if not validate_file_signature(content):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file signature does not match a supported video container."
-        )
-
-    file_hash = hashlib.sha256(content).hexdigest()
-
-    # Create session entity
-    session = DriveSession(
-        mode="upload",
-        source_filename=safe_name,
-        source_hash=file_hash,
-        processing_state="queued",
-    )
-    db.add(session)
-    await db.flush()
-
-    # Store file in private session spool
-    session_dir = settings.session_dir / session.id
-    session_dir.mkdir(parents=True, exist_ok=True)
-    raw_video_path = session_dir / "raw_video.mp4"
-    raw_video_path.write_bytes(content)
-
-    await db.commit()
-    await db.refresh(session)
+    session = DriveSession(mode="upload", source_filename=safe_name[:256], source_hash="", processing_state="queued")
+    # Spool in bounded chunks before taking the SQLite writer lock.
+    import uuid
+    session.id = str(uuid.uuid4())
+    directory = settings.session_dir / session.id
+    directory.mkdir(mode=0o700)
+    path = directory / "raw_video.mp4"
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with path.open("xb") as dest:
+            while chunk := await file.read(1024 * 1024):
+                if not size and not validate_file_signature(chunk):
+                    raise HTTPException(400, "Uploaded file signature does not match a supported video container.")
+                size += len(chunk)
+                if size > 500 * 1024 * 1024:
+                    raise HTTPException(413, "Uploaded file exceeds 500 MiB.")
+                digest.update(chunk)
+                await asyncio.to_thread(dest.write, chunk)
+        if not size:
+            raise HTTPException(400, "Uploaded file is empty.")
+        session.source_hash = digest.hexdigest()
+        db.add(session)
+        await db.flush()
+        db.add(Artifact(session_id=session.id, artifact_type="raw_video", sha256=session.source_hash,
+                        relative_path=f"sessions/{session.id}/raw_video.mp4", file_size_bytes=size))
+        await db.commit()
+    except BaseException:
+        path.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
     return session
 
 
@@ -147,62 +142,89 @@ async def trigger_processing(
     db: AsyncSession = Depends(get_db),
 ):
     """Trigger background inference and Road Event fusion on an uploaded session."""
-    stmt = select(DriveSession).where(DriveSession.id == session_id)
-    result = await db.execute(stmt)
-    session = result.scalar_one_or_none()
-    if not session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
-
-    if session.processing_state in {"processing", "validating", "sampling", "model_loading", "detecting", "tracking", "fusing_events", "encoding"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Session is already actively processing."
-        )
-
-    # Launch background job
+    if not await transition(db, session_id, ("queued",), "reserved"):
+        if await db.get(DriveSession, session_id) is None:
+            raise HTTPException(404, "Session not found.")
+        raise HTTPException(409, "Drive already started. Use a new run to preserve its reviews.")
     background_tasks.add_task(process_video_session, session_id, request)
-    return {"message": "Processing job queued successfully.", "session_id": session_id}
+    return {"message": "Drive reserved", "session_id": session_id}
+
+
+@router.post("/{session_id}/rerun", status_code=202)
+async def rerun_session(session_id: str, request: SessionProcessRequest, background_tasks: BackgroundTasks,
+                        db: AsyncSession = Depends(get_db)):
+    """Reinspect an immutable source as a new run. Earlier reports stay accessible."""
+    prior = await db.get(DriveSession, session_id)
+    if prior is None:
+        raise HTTPException(404, "Session not found.")
+    if prior.processing_state not in ("complete", "failed", "cancelled"):
+        raise HTTPException(409, "This session is still active.")
+    path = validate_safe_storage_path(settings.session_dir / prior.id / "raw_video.mp4", settings.session_dir)
+    if not path.is_file() or await asyncio.to_thread(file_digest, path) != prior.source_hash:
+        raise HTTPException(409, "Original video unavailable or changed.")
+    with path.open("rb") as stream:
+        new = await upload_session(UploadFile(stream, filename=prior.source_filename), db)
+    return await trigger_processing(new.id, request, background_tasks, db)
 
 
 @router.post("/{session_id}/cancel")
-async def cancel_processing(
-    session_id: str,
-    db: AsyncSession = Depends(get_db),
-):
-    """Request graceful cancellation of a running video processing pipeline."""
-    stmt = select(DriveSession).where(DriveSession.id == session_id)
-    result = await db.execute(stmt)
-    session = result.scalar_one_or_none()
-    if not session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
-
-    cancel_session_processing(session_id)
-    return {"message": "Cancellation request submitted.", "session_id": session_id}
+async def cancel_processing(session_id: str, db: AsyncSession = Depends(get_db)):
+    """Persist cancellation before acknowledging it, including before worker startup."""
+    if not await transition(db, session_id, (*ACTIVE, "queued"), "cancelled",
+                            completed_at=datetime.now(timezone.utc), error_message="Cancelled by operator."):
+        current = await db.get(DriveSession, session_id)
+        if not current:
+            raise HTTPException(404, "Session not found.")
+        if current.processing_state != "cancelled":
+            raise HTTPException(409, "This session has already finished.")
+    await notify(session_id, "cancelled", "Cancelled by operator.")
+    return {"message": "Cancelled", "session_id": session_id}
 
 
 @router.delete("/{session_id}")
-async def delete_session(
-    session_id: str,
-    req: SessionDeleteRequest = SessionDeleteRequest(),
-    db: AsyncSession = Depends(get_db),
-):
-    """Delete a drive session and optionally purge disk artifacts with configurable retention."""
-    stmt = select(DriveSession).where(DriveSession.id == session_id)
-    result = await db.execute(stmt)
-    session = result.scalar_one_or_none()
+async def delete_session(session_id: str, req: SessionDeleteRequest = SessionDeleteRequest(),
+                         db: AsyncSession = Depends(get_db)):
+    session = await db.get(DriveSession, session_id)
     if not session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
-
-    session_dir = settings.session_dir / session_id
-    if req.delete_source_media or req.delete_artifacts:
-        if session_dir.exists() and session_dir.is_dir():
-            shutil.rmtree(session_dir, ignore_errors=True)
-
+        raise HTTPException(404, "Session not found.")
+    if session.processing_state in ACTIVE:
+        raise HTTPException(409, "Cancel processing before deleting this session.")
+    # Reserve the row until deletion commits so a queued drive cannot start mid-delete.
+    locked = await db.execute(update(DriveSession).where(
+        DriveSession.id == session_id, DriveSession.processing_state == session.processing_state,
+    ).values(processing_state=session.processing_state))
+    if locked.rowcount != 1:
+        raise HTTPException(409, "Drive changed. Refresh before deleting.")
+    if req.delete_database_record and not (req.delete_source_media and req.delete_artifacts):
+        raise HTTPException(409, "Keep the session record when retaining files.")
+    reviewed = await db.scalar(select(RoadEvent.id).where(
+        RoadEvent.session_id == session_id, RoadEvent.review_status != "PENDING_REVIEW").limit(1))
+    if reviewed and not req.confirm_reviewed_deletion:
+        raise HTTPException(409, "Reviewed evidence requires separate explicit confirmation.")
+    directory = validate_safe_storage_path(settings.session_dir / session.id, settings.session_dir)
+    paths = []
+    if req.delete_source_media:
+        paths.append(directory / "raw_video.mp4")
+    if req.delete_artifacts:
+        paths.extend([directory / "annotated_replay.mp4", directory / "report.zip", directory / "evidence"])
+    for path in paths:
+        validate_safe_storage_path(path, settings.session_dir)
     if req.delete_database_record:
         await db.delete(session)
-        await db.commit()
-
-    return {"message": "Session deleted successfully.", "session_id": session_id}
+    else:
+        if req.delete_source_media:
+            await db.execute(delete(Artifact).where(Artifact.session_id == session_id, Artifact.artifact_type == "raw_video"))
+        if req.delete_artifacts:
+            await db.execute(delete(Artifact).where(Artifact.session_id == session_id, Artifact.artifact_type != "raw_video"))
+            await db.execute(update(RoadEvent).where(RoadEvent.session_id == session_id).values(evidence_crop_path=None))
+    await db.flush()
+    for path in paths:
+        if path.name == "evidence" and path.is_dir():
+            await asyncio.to_thread(shutil.rmtree, path)
+        else:
+            path.unlink(missing_ok=True)
+    await db.commit()
+    return {"message": "Requested drive data removed.", "session_id": session_id}
 
 
 @router.get("/{session_id}/detections", response_model=List[RawDetectionResponse])
@@ -247,6 +269,34 @@ async def get_session_artifacts(
     return list(result.scalars().all())
 
 
+def _write_report(path, directory, summary, events, video_hash):
+    video = validate_safe_storage_path(directory / "annotated_replay.mp4", settings.session_dir)
+    if not video.is_file() or file_digest(video) != video_hash:
+        raise HTTPException(409, "Replay is missing or has changed.")
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.write(video, "annotated_replay.mp4")
+        for event in events:
+            if event["evidence_crop_path"]:
+                crop = validate_safe_storage_path(directory / "evidence" / f"{event['id']}.jpg", settings.session_dir)
+                if not crop.is_file():
+                    raise HTTPException(409, "Evidence image is unavailable.")
+                event["evidence_crop_path"] = f"evidence/{crop.name}"
+                archive.write(crop, event["evidence_crop_path"])
+        archive.writestr("session_summary.json", json.dumps(summary, indent=2))
+        archive.writestr("road_events.json", json.dumps(events, indent=2))
+
+
+@router.get("/{session_id}/events/{event_id}/evidence")
+async def event_crop(session_id: str, event_id: str, db: AsyncSession = Depends(get_db)):
+    event = await db.get(RoadEvent, event_id)
+    if not event or event.session_id != session_id or not event.evidence_crop_path:
+        raise HTTPException(404, "Event has no evidence crop.")
+    path = validate_safe_storage_path(settings.session_dir / session_id / "evidence" / f"{event.id}.jpg", settings.session_dir)
+    if not path.is_file():
+        raise HTTPException(404, "Evidence image is unavailable.")
+    return FileResponse(path, media_type="image/jpeg")
+
+
 @router.get("/{session_id}/artifacts/{artifact_type}/download")
 async def download_artifact(
     session_id: str,
@@ -254,20 +304,38 @@ async def download_artifact(
     db: AsyncSession = Depends(get_db),
 ):
     """Download a generated artifact safely without path traversal."""
-    stmt = select(Artifact).where(
-        Artifact.session_id == session_id,
-        Artifact.artifact_type == artifact_type
-    )
-    result = await db.execute(stmt)
-    art = result.scalar_one_or_none()
+    session = await db.get(DriveSession, session_id)
+    if not session or artifact_type not in ("annotated_video", "raw_video", "report_zip"):
+        raise HTTPException(404, "Artifact not found.")
+    if artifact_type != "raw_video" and session.processing_state != "complete":
+        raise HTTPException(409, "Drive is not complete.")
+    directory = settings.session_dir / session.id
+    key = "annotated_video" if artifact_type == "report_zip" else artifact_type
+    art = await db.scalar(select(Artifact).where(Artifact.session_id == session_id, Artifact.artifact_type == key))
     if not art:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found.")
-
-    file_path = settings.session_dir / session_id / Path(art.relative_path).name
+        raise HTTPException(404, "Artifact not found.")
+    if artifact_type == "report_zip":
+        # Snapshot the current decisions on each export, even after a second review.
+        events = [RoadEventResponse.model_validate(e).model_dump(mode="json")
+                  for e in await get_session_road_events(session_id, db)]
+        summary = SessionResponse.model_validate(session).model_dump(mode="json")
+        summary["confirmed_count"] = sum(e["review_status"] == "CONFIRMED" for e in events)
+        summary["replay_sha256"] = art.sha256
+        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as out:
+            path = Path(out.name)
+        try:
+            await asyncio.to_thread(_write_report, path, directory, summary, events, art.sha256)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return FileResponse(path, media_type="application/zip", filename=f"roadsense_{session.id[:8]}_report.zip",
+                            background=BackgroundTask(path.unlink, missing_ok=True), headers={"Cache-Control":"no-store"})
+    file_path = directory / Path(art.relative_path).name
     validated_path = validate_safe_storage_path(file_path, settings.session_dir)
-
-    if not validated_path.exists() or not validated_path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk.")
+    if not validated_path.is_file():
+        raise HTTPException(404, "Artifact file missing on disk.")
+    if await asyncio.to_thread(file_digest, validated_path) != art.sha256:
+        raise HTTPException(409, "Artifact changed since processing.")
 
     media_type = "application/octet-stream"
     if artifact_type == "annotated_video" or artifact_type == "raw_video":

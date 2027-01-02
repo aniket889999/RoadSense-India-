@@ -30,7 +30,7 @@ from services.api.app.models.entities import (
     ParkingOccupancyJob,
 )
 from src.parking.contracts import LayoutRevisionStatus, OperationalGate, StabilityDecision, evaluate_operational_gate
-from src.parking.evidence_policy import AssessmentEvidence, CameraState, check_clip
+from src.parking.evidence_policy import CameraState, assessment_evidence, check_clip
 from src.parking.occupancy_config import ParkingOccupancyConfig, load_parking_occupancy_config
 from src.parking.occupancy_contracts import (
     FrameOccupancyResult,
@@ -125,11 +125,7 @@ class ParkingOccupancyJobManager:
                 layout.canonical_sha256 if layout else None,
                 config.config_sha256,
             ),
-            AssessmentEvidence(
-                latest.id, latest.camera_id, latest.status, latest.aggregate_decision, latest.operational_gate,
-                latest.created_at, latest.video_sha256, latest.reference_image_sha256,
-                latest.layout_revision_id, latest.layout_canonical_sha256, latest.config_sha256,
-            ),
+            assessment_evidence(latest),
             clip_sha256,
             _utc_now(),
             config.thresholds.max_assessment_age_seconds,

@@ -620,3 +620,8 @@ class CapacitySnapshotResponse(BaseModel):
     inference_blocked_count: int
     snapshot_sha256: str
     decisions: Dict[str, BayCapacityDecisionResponse]
+    # K1: what the counts are. "historical_estimate" describes a recorded clip, never live availability.
+    evidence_label: Literal["current", "historical_estimate", "unavailable"]
+    evidence_reason_codes: List[str]
+    evidence_job_id: Optional[str] = None
+    evidence_processed_at: Optional[str] = None

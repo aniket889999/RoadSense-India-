@@ -207,6 +207,11 @@ async def test_occupancy_job_lifecycle_when_gate_allowed(client, session_factory
     assert job_data["has_manifest"] is True
     assert job_data["has_timeline"] is True
 
+    # A job written by the real worker carries enough identity for the capacity estimate (K1).
+    snap = (await client.get(f"/api/v1/cameras/{camera_id}/capacity/snapshot")).json()
+    assert snap["evidence_label"] == "historical_estimate", snap["evidence_reason_codes"]
+    assert snap["evidence_job_id"] == job_id and snap["occupied_count"] == 1
+
     # 5. Fetch Manifest
     man_resp = await client.get(f"/api/v1/parking/jobs/{job_id}/manifest")
     assert man_resp.status_code == 200

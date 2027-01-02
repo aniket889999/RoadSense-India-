@@ -4001,6 +4001,44 @@
             },
             "type": "object",
             "title": "Decisions"
+          },
+          "evidence_label": {
+            "type": "string",
+            "enum": [
+              "current",
+              "historical_estimate",
+              "unavailable"
+            ],
+            "title": "Evidence Label"
+          },
+          "evidence_reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence Reason Codes"
+          },
+          "evidence_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Job Id"
+          },
+          "evidence_processed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Processed At"
           }
         },
         "type": "object",
@@ -4022,7 +4060,9 @@
           "occluded_count",
           "inference_blocked_count",
           "snapshot_sha256",
-          "decisions"
+          "decisions",
+          "evidence_label",
+          "evidence_reason_codes"
         ],
         "title": "CapacitySnapshotResponse"
       },

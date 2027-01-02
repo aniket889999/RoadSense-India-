@@ -610,6 +610,16 @@ export function ParkingOccupancyPanel({
           </div>
         </div>
 
+        {capacitySnapshot && (
+          <p id="capacity-evidence-label" className="text-[11px] text-command-muted">
+            {capacitySnapshot.evidence_label === 'current'
+              ? 'Current availability.'
+              : capacitySnapshot.evidence_label === 'historical_estimate'
+              ? 'Estimate from a recorded clip. This is not live availability.'
+              : `No capacity counted: the last run does not match the current camera setup (${capacitySnapshot.evidence_reason_codes.join(', ')}).`}
+          </p>
+        )}
+
         {/* System Banner if Gate is Blocked */}
         {isGateBlocked && (
           <div

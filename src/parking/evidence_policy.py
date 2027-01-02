@@ -208,3 +208,21 @@ def evaluate_evidence(state: CameraState, job: Optional[JobEvidence], assessment
         return EvidenceDecision(HISTORICAL, ())
     label = CURRENT if age <= MAX_OCCUPANCY_AGE_SECONDS else HISTORICAL
     return EvidenceDecision(label, (), age_seconds=max(age, 0.0))
+
+
+def assessment_evidence(row) -> AssessmentEvidence:
+    """A stored stability assessment row as policy input."""
+    return AssessmentEvidence(
+        row.id, row.camera_id, row.status, row.aggregate_decision, row.operational_gate, row.created_at,
+        row.video_sha256, row.reference_image_sha256, row.layout_revision_id, row.layout_canonical_sha256,
+        row.config_sha256,
+    )
+
+
+def job_evidence(row) -> JobEvidence:
+    """A stored occupancy job row as policy input. Capture time columns do not exist yet (C1)."""
+    return JobEvidence(
+        row.id, row.camera_id, row.status, row.gate_decision, row.created_at, row.completed_at,
+        row.input_video_sha256, row.reference_image_sha256, row.layout_revision_id, row.layout_canonical_sha256,
+        row.stability_assessment_id,
+    )

@@ -1,4 +1,5 @@
 import io
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -12,6 +13,7 @@ from services.api.app.models.entities import (
     ParkingLayoutRevision,
     ParkingOccupancyJob,
 )
+from src.parking.stability_config import load_stability_config
 
 
 def _create_synthetic_image_bytes(width: int = 640, height: int = 480) -> bytes:
@@ -256,6 +258,8 @@ async def test_pavement_inspection_and_capacity_snapshot(client):
         # Gate defaults to BLOCKED until stability assessment passes -> INFERENCE_BLOCKED
         assert decision["capacity_state"] == "INFERENCE_BLOCKED"
         assert "GATE_BLOCKED" in decision["reason_codes"]
+        assert "K1_NO_JOB" in decision["reason_codes"]
+    assert snap["evidence_label"] == "unavailable"
 
 
 @pytest.mark.anyio
@@ -275,8 +279,12 @@ async def test_capacity_snapshot_reads_completed_job_summary_by_bay_id(client, d
     ).scalar_one()
     now = datetime.now(timezone.utc)
 
+    assessment_id = str(uuid.uuid4())
     db_session.add(
         CameraStabilityAssessment(
+            id=assessment_id,
+            config_sha256=load_stability_config().config_sha256,
+            video_sha256="a" * 64,
             camera_id=camera_id,
             layout_revision_id=layout.id,
             layout_canonical_sha256=layout.canonical_sha256,
@@ -297,7 +305,11 @@ async def test_capacity_snapshot_reads_completed_job_summary_by_bay_id(client, d
             status="COMPLETE",
             gate_decision="ALLOWED",
             input_video_sha256="a" * 64,
-            completed_at=now,
+            stability_assessment_id=assessment_id,
+            reference_image_sha256=camera.reference_image_sha256,
+            layout_canonical_sha256=layout.canonical_sha256,
+            # processed long ago: a recorded clip stays a labelled estimate
+            completed_at=now - timedelta(hours=2),
             bay_summary_json={
                 spaces[0]["id"]: {"current_state": "VACANT", "confidence": 0.94},
                 spaces[1]["id"]: {"current_state": "OCCUPIED", "confidence": 0.91},
@@ -317,10 +329,22 @@ async def test_capacity_snapshot_reads_completed_job_summary_by_bay_id(client, d
     snapshot = response.json()
 
     assert snapshot["operational_gate"] == "ALLOWED"
+    assert snapshot["evidence_label"] == "historical_estimate", snapshot["evidence_reason_codes"]
+    assert "K1_HISTORICAL_ESTIMATE" in snapshot["decisions"][spaces[0]["id"]]["reason_codes"]
     assert snapshot["decisions"][spaces[0]["id"]]["capacity_state"] == "USABLE_AVAILABLE"
     assert snapshot["decisions"][spaces[1]["id"]]["capacity_state"] == "OCCUPIED"
     assert snapshot["usable_available_count"] == 1
     assert snapshot["occupied_count"] == 1
+
+    # The same run must not be counted once it no longer matches the clip that was assessed.
+    job = (await db_session.execute(select(ParkingOccupancyJob))).scalar_one()
+    job.input_video_sha256 = "b" * 64
+    await db_session.commit()
+    other = (await client.get(f"/api/v1/cameras/{camera_id}/capacity/snapshot")).json()
+    assert other["evidence_label"] == "unavailable"
+    assert "K1_VIDEO_MISMATCH" in other["evidence_reason_codes"]
+    assert other["usable_available_count"] == 0 and other["occupied_count"] == 0
+    assert other["unknown_count"] == other["total_bays"] == 2
 
 
 @pytest.mark.anyio

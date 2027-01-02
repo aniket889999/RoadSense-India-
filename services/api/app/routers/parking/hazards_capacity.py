@@ -7,6 +7,15 @@ from __future__ import annotations
 
 from services.api.app.routers.parking._common import *  # noqa: F401,F403  (shared imports, models, schemas, router)
 from services.api.app.routers.parking._common import _HAZARD_LIFECYCLE_TRANSITIONS, _HAZARD_REVIEW_TRANSITIONS, _read_bay_occupancy_summary  # noqa: F401
+from src.parking.evidence_policy import (
+    HISTORICAL,
+    UNAVAILABLE,
+    CameraState,
+    assessment_evidence,
+    evaluate_evidence,
+    job_evidence,
+    select_job,
+)
 
 
 @router.post(
@@ -482,25 +491,38 @@ async def get_camera_capacity_snapshot(
             max_age_seconds=max_age,
         )
 
-    # 3. Latest completed occupancy job
+    # 3. The newest completed job, judged against the exact assessment and clip it was run with (K1)
     job_res = await db.execute(
         select(ParkingOccupancyJob)
         .where(ParkingOccupancyJob.camera_id == camera_id)
         .where(ParkingOccupancyJob.status == "COMPLETE")
-        .order_by(desc(ParkingOccupancyJob.completed_at))
     )
-    latest_job = job_res.scalars().first()
+    jobs = {job.id: job for job in job_res.scalars().all()}
+    chosen = select_job(job_evidence(job) for job in jobs.values())
+    latest_job = jobs[chosen.job_id] if chosen else None
+    job_assessment = None
+    if latest_job and latest_job.stability_assessment_id:
+        job_assessment = await db.get(CameraStabilityAssessment, latest_job.stability_assessment_id)
+    evidence = evaluate_evidence(
+        CameraState(
+            camera_id,
+            cam.reference_image_sha256,
+            verified_layout.id if verified_layout else None,
+            current_layout_sha,
+            stab_manager.config.config_sha256,
+        ),
+        chosen,
+        assessment_evidence(job_assessment) if job_assessment else None,
+        now,
+        stab_manager.config.thresholds.max_assessment_age_seconds,
+    )
 
-    job_evidence_age: Optional[float] = None
-    bay_summary: Dict[str, Any] = {}
-    if latest_job and latest_job.completed_at:
-        job_comp = latest_job.completed_at
-        if job_comp.tzinfo is None:
-            job_comp = job_comp.replace(tzinfo=timezone.utc)
-        job_evidence_age = (now - job_comp).total_seconds()
-        bay_summary = latest_job.bay_summary_json or {}
+    # 4. Build BayOccupancyEvidenceInput per space. Unverified evidence contributes no bay states.
+    usable_evidence = evidence.label != UNAVAILABLE
+    bay_summary: Dict[str, Any] = (latest_job.bay_summary_json or {}) if usable_evidence else {}
+    # A historical estimate describes the clip itself, so the clip's own states are not "stale" within it.
+    evidence_age = (evidence.age_seconds or 0.0) if usable_evidence else None
 
-    # 4. Build BayOccupancyEvidenceInput per space
     bay_inputs: List[BayOccupancyEvidenceInput] = []
     for sp in spaces:
         occ_state, conf = _read_bay_occupancy_summary(bay_summary, sp.id)
@@ -511,10 +533,10 @@ async def get_camera_capacity_snapshot(
                 operator_label=sp.operator_label,
                 space_type=sp.space_type,
                 occupancy_state=occ_state,
-                evidence_age_seconds=job_evidence_age,
+                evidence_age_seconds=evidence_age,
                 confidence=conf,
-                provenance_sha256=latest_job.input_video_sha256 if latest_job else None,
-                job_id=latest_job.id if latest_job else None,
+                provenance_sha256=latest_job.input_video_sha256 if usable_evidence else None,
+                job_id=latest_job.id if usable_evidence else None,
             )
         )
 
@@ -602,6 +624,7 @@ async def get_camera_capacity_snapshot(
     # Convert decisions for response schema
     current_insp_age = round(insp_age, 1) if (latest_insp and insp_age is not None) else None
     decision_responses: Dict[str, BayCapacityDecisionResponse] = {}
+    evidence_codes = list(evidence.reason_codes) + (["K1_HISTORICAL_ESTIMATE"] if evidence.label == HISTORICAL else [])
     for bay_id, d in snapshot.decisions.items():
         decision_responses[bay_id] = BayCapacityDecisionResponse(
             bay_id=d.bay_id,
@@ -609,7 +632,7 @@ async def get_camera_capacity_snapshot(
             space_type=d.space_type,
             capacity_state=d.capacity_state.value,
             is_usable=d.is_usable,
-            reason_codes=d.reason_codes,
+            reason_codes=d.reason_codes + evidence_codes,
             raw_occupancy_state=d.raw_occupancy_state,
             has_active_bay_hazard=d.has_active_bay_hazard,
             has_active_approach_hazard=d.has_active_approach_hazard,
@@ -640,4 +663,8 @@ async def get_camera_capacity_snapshot(
         inference_blocked_count=snapshot.inference_blocked_count,
         snapshot_sha256=snapshot.snapshot_sha256,
         decisions=decision_responses,
+        evidence_label=evidence.label,
+        evidence_reason_codes=list(evidence.reason_codes),
+        evidence_job_id=latest_job.id if latest_job else None,
+        evidence_processed_at=latest_job.completed_at.isoformat() if latest_job and latest_job.completed_at else None,
     )

@@ -572,4 +572,8 @@ export interface CapacitySnapshot {
   inference_blocked_count: number;
   snapshot_sha256: string;
   decisions: Record<string, BayCapacityDecisionItem>;
+  evidence_label: 'current' | 'historical_estimate' | 'unavailable';
+  evidence_reason_codes: string[];
+  evidence_job_id?: string | null;
+  evidence_processed_at?: string | null;
 }

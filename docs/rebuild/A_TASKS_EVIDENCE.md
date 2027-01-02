@@ -48,6 +48,20 @@ labels on crops, not full-pipeline or passenger-car accuracy, and the split stay
 split gives 34. So about 7 of the 10 net extra reads need no splitting, and 4 of the 13 gains are exactly
 the "IND" removal. Test a cleanup candidate for "IND" on train before keeping the split.
 
+**"IND" cleanup test (train, then validation).** The app's cleanup already removes a leading "IND", so the
+raw-text comparison above overstates what cleanup would add. Cleaned exact reads, whole crop then split:
+
+| Plates | Current cleanup | Also removing a mid-text "IND" when the result is plate-shaped |
+| --- | --- | --- |
+| Train two-line (284) | 155, 180 | 166, 183 |
+| Train all (408) | 214, 241 | 226, 244 |
+| Validation two-line (63) | 33, 39 | 33, 39 |
+| Validation all (94) | 53, 58 | 53, 58 |
+
+The wider rule lost no read in either set and no reference contains "IND"; it is not in the app. With it on
+both sides the split still gains on train (38 gained, 20 lost, exact McNemar p=0.025) but not clearly on
+validation (9 and 4, p=0.27). Validation prompted this rule, so it is not an independent check.
+
 **Split under synthetic tilt and blur** (30 undegraded two-line plates per case, cleaned exact, whole-crop
 then split): clean 0/26, tilt 3° 0/30, 6° 0/28, 10° 0/29, blur sigma 3 28/30, sigma 6 15/30. The zeros are
 again "IND", read on all sharp plates and lost when blurred. The gap was found on every one, reads stayed

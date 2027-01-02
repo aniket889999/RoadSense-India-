@@ -10,7 +10,8 @@ Captions in the videos were added by the recording script; they are not part of 
 | 2 | Road inspection | Works; misses potholes | Real 27.7 s road video |
 | 3 | Drive sessions | Works | The runs from workflow 2 |
 | 4 | GPS map | Works | Invented GPS track |
-| 5 | Parking | Works for ground-level cameras only | First 6 s of a real lot clip |
+| 5 | Parking, ground level | Works | First 6 s of a real lot clip |
+| 5b | Parking, overhead view | Works on one short steady clip | 3 s of drone footage, cropped |
 | + | Live camera | Pipeline works; detections are sparse | Road video fed in as a simulated camera |
 
 ## 1. Plate recognition ([video](videos/1-plate-recognition.mp4))
@@ -42,11 +43,17 @@ Result on the clip: 2 full, 1 empty, 4 blocked by a passing car. This was compar
 the frames; it is not a measured accuracy.
 
 Limits:
-- **Do not use overhead or drone footage.** The vehicle detector found 4 of roughly 500 cars on
-  the overhead lot, so parked bays would be reported empty.
+- **The default detector is for ground-level cameras.** It found 4 of roughly 500 cars on an
+  overhead lot. Overhead views need the separate mode below.
 - The camera must be fixed. The app blocks clips where it moved.
 - Counts come from recorded clips and are estimates, never live availability.
 - An empty bay is not counted as usable until its pavement has been inspected.
+
+## 5b. Parking, overhead view ([video](videos/7-overhead-parking.mp4))
+Start the API with `ROADSENSE_PARKING_VIEW=overhead` and the geo-trax weights in `models/`.
+The steps are the same. On 12 hand-drawn bays the app reported 7 full and 5 empty, matching the
+frame by eye. The setting applies to the whole API, not to one camera. The full drone clip moves
+too much for the camera check; only a 3 s steady stretch was used, cropped to one section.
 
 ## Extra: live camera ([video](videos/6-live-camera.mp4))
 Start camera → inspect frames locally → stop. No recording. Tested only with a simulated

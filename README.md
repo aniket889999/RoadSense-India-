@@ -41,9 +41,17 @@ stays marked for a person. Automatic acceptance of plate readings is off by defa
 Draw the bays, have the layout verified, check that the camera has not moved, then count.
 Green is full, red is empty, amber means the view is blocked.
 
-![Parking workflow: bays drawn by hand, layout verified, camera checked, bays counted](docs/images/parking-layout.gif)
+![Overhead parking workflow: bays drawn by hand, layout verified, camera checked, bays counted](docs/images/parking-layout.gif)
 
-Sped up 10 times. [Watch the full-speed video](docs/videos/5-parking.mp4).
+Overhead drone view: 3 steady seconds of stock footage, cropped to one section of a lot, with 12
+bays drawn by hand. The app reported 7 full and 5 empty, which matches the frame when checked by
+eye. It is one short clip, not a measured accuracy. Animation sped up; full video:
+[overhead view](docs/videos/7-overhead-parking.mp4).
+
+The overhead view uses the [geo-trax](https://huggingface.co/rfonod/geo-trax) vehicle detector
+(CC BY 4.0), which is not stored in this repository. To use it, save
+`geotrax_hbb_yolov8s_1920_v1.onnx` in `models/` and start the API with
+`ROADSENSE_PARKING_VIEW=overhead`.
 
 ## Demo videos
 
@@ -53,8 +61,11 @@ Sped up 10 times. [Watch the full-speed video](docs/videos/5-parking.mp4).
 | Road inspection | Video → pothole suggestions → annotated replay → confirm or reject | [Watch](docs/videos/2-road-inspection.mp4) |
 | Drive sessions | Rerun, cancel, download the reviewed report, delete | [Watch](docs/videos/3-drive-sessions.mp4) |
 | GPS map | Attach a GPS log → events placed on the map → GeoJSON export | [Watch](docs/videos/4-gps-map.mp4) |
-| Parking layout and counting | Outline bays → verify layout → check camera is still → count | [Watch](docs/videos/5-parking.mp4) |
+| Parking, overhead view | Outline bays → verify layout → check camera is still → count | [Watch](docs/videos/7-overhead-parking.mp4) |
+| Parking, ground level | The same steps, with bays hidden by a passing car | [Watch](docs/videos/5-parking.mp4) |
 | Live camera | Analyse camera frames locally (simulated camera in the demo) | [Watch](docs/videos/6-live-camera.mp4) |
+
+**[Download all seven videos (.zip)](https://github.com/aniket889999/RoadSense-India-/raw/main/docs/videos/roadsense-workflow-videos.zip)**
 
 Captions were added while recording. The GPS track in the map video is invented and labelled so.
 

@@ -162,8 +162,12 @@ async def rerun_session(session_id: str, request: SessionProcessRequest, backgro
     path = validate_safe_storage_path(settings.session_dir / prior.id / "raw_video.mp4", settings.session_dir)
     if not path.is_file() or await asyncio.to_thread(file_digest, path) != prior.source_hash:
         raise HTTPException(409, "Original video unavailable or changed.")
+    track = prior.route_telemetry
     with path.open("rb") as stream:
         new = await upload_session(UploadFile(stream, filename=prior.source_filename), db)
+    if track:  # same source video, so the same time alignment applies
+        await db.execute(update(DriveSession).where(DriveSession.id == new.id).values(route_telemetry=track))
+        await db.commit()
     return await trigger_processing(new.id, request, background_tasks, db)
 
 
